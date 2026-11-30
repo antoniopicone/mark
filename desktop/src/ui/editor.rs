@@ -333,9 +333,10 @@ fn source(v: V) -> El {
     // Each line is cached: typing inside a line builds only that line again.
     let theme_id = (v.dark, s.settings().font.clone(), s.settings().size, s.names_gen);
     // A line is a table row only with the lines around it, so the table parts come first.
-    let tables = md::table_lines(doc);
+    let info = s.memo.doc(doc);
+    let tables = info.tables();
     // A line of code takes its colours from its whole block, as a comment can span lines.
-    let code_lines = crate::highlight::note_lines(doc);
+    let code_lines = info.code();
     for (i, ln) in doc.split('\n').enumerate() {
         let is_f = !math_fence && md::is_fence(ln);
         let in_code = is_f || fence;
@@ -764,7 +765,7 @@ fn hl_math_inner(p: &Pal, s: &str, from: usize, bg: Option<Color>, spans: &mut V
 
 fn focus_hint(v: V) -> El {
     let p = v.p;
-    let wc = md::words(v.s.active_text());
+    let wc = v.s.memo.doc(v.s.active_text()).words();
     row()
         .key("focus-hint")
         .pin(Some(0.0), None, Some(0.0), Some(14.0))

@@ -140,6 +140,12 @@ pub struct App {
     watcher: Option<crate::watch::Watcher>,
     /// Counts name lookups rebuilt, so cached lines redraw when a link's target appears.
     pub names_gen: u64,
+    /// Goes up whenever a note's text changes, so views can keep what they read from the folder.
+    pub files_gen: u64,
+    /// Goes up whenever a note other than the active one changes, or notes come and go.
+    pub others_gen: u64,
+    /// What views read from the notes, kept between frames (`memo.rs`).
+    pub memo: crate::memo::Memo,
     /// Set by the theme watcher when Omarchy switches themes.
     theme_changed: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     pub dragging: Option<crate::folders::DragNote>,
@@ -217,6 +223,9 @@ pub fn init() -> App {
         waker: None,
         watcher: None,
         names_gen: 0,
+        files_gen: 0,
+        others_gen: 0,
+        memo: Default::default(),
         theme_changed: None,
         dragging: None,
         tree_menu: None,
@@ -397,6 +406,8 @@ impl App {
     fn rebuild_names(&mut self) {
         self.names = Names::build(self.files());
         self.names_gen += 1;
+        self.files_gen += 1;
+        self.others_gen += 1;
     }
 
     pub fn folder_list(&self) -> Vec<String> {
@@ -600,6 +611,14 @@ impl App {
             return had;
         }
         let port = port.unwrap_or(3917);
+        // This runs before every frame: the common case, a server already serving these
+        // settings, compares them in place instead of copying them.
+        if let (Some(srv), Some(v)) = (&self.mcp_http, &self.vault)
+            && srv.port == port
+            && srv.cfg.lock().is_ok_and(|c| c.mcp == *m && c.root == v.path && c.update_links == self.persist.settings.update_links)
+        {
+            return false;
+        }
         let cfg = crate::mcp::HttpCfg {
             root: self.vault.as_ref().map(|v| v.path.clone()).unwrap_or_default(),
             mcp: m.clone(),
@@ -678,6 +697,10 @@ impl App {
     }
 
     fn mark_dirty(&mut self, rel: &str) {
+        self.files_gen += 1;
+        if self.active.as_deref() != Some(rel) {
+            self.others_gen += 1;
+        }
         self.dirty.insert(rel.to_string());
         if self.save_at.is_none() {
             self.save_at = Some(self.now.get() + 0.5);

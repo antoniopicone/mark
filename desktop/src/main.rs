@@ -18,6 +18,7 @@ mod lock;
 mod lock_app;
 mod mcp;
 mod md;
+mod memo;
 mod mermaid;
 mod open;
 mod highlight;

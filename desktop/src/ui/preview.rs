@@ -220,14 +220,34 @@ pub fn preview(v: V) -> El {
     };
     let em = size;
     let names = &s.names;
-    let doc = s.active_text();
-    let blocks = md::blocks(doc);
+    let doc = s.memo.doc(s.active_text());
+    // What a block's text looks like depends on these, besides the block itself. The window's
+    // scale and appearance join each memo by themselves.
+    let context = (v.p as *const Pal as usize, s.names_gen, set.size, set.font.as_str(), serif);
     // Collapsed top margin left after the breadcrumb's 30 px bottom margin.
     let mut prev_mb: f32 = if v.focus() { 0.0 } else { 30.0 };
     let mut first = true;
     let mut out = col().key("preview").w_full();
-    for b in blocks {
-        let (mt, mb, el_) = block(v, &look, names, b);
+    for b in doc.blocks() {
+        let (mt, mb, el_) = match text_block_line(b) {
+            // A block of text builds again only when it or its context changes: scrolling and
+            // hovering reuse it as it was. Its margins are kept beside it.
+            Some(line) => {
+                let version = version_of(&(b, context));
+                let el_ = rune::memo(format!("pv-{line}"), version, || {
+                    let (mt, mb, e) = block(v, &look, names, b.clone());
+                    s.memo.set_margins(version, (mt, mb));
+                    e
+                });
+                let (mt, mb) = s.memo.margins(version).unwrap_or_else(|| {
+                    let (mt, mb, _) = block(v, &look, names, b.clone());
+                    (mt, mb)
+                });
+                (mt, mb, el_)
+            }
+            // Images, diagrams and tag lines read state that arrives later: they build each time.
+            None => block(v, &look, names, b.clone()),
+        };
         let gap = if first { (mt - prev_mb).max(0.0) } else { mt.max(prev_mb) };
         first = false;
         out = out.child(el_.mt(gap));
@@ -235,6 +255,24 @@ pub fn preview(v: V) -> El {
     }
     let _ = (em, p);
     out
+}
+
+/// A hash of everything a memo depends on.
+fn version_of(v: &impl std::hash::Hash) -> u64 {
+    use std::hash::Hasher;
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    v.hash(&mut h);
+    h.finish()
+}
+
+/// The line of a block whose look depends only on its text and the context, so it can be kept
+/// between frames. None for blocks that show state loaded later, and for a rule, which is cheap.
+fn text_block_line(b: &Block) -> Option<usize> {
+    match b {
+        Block::Pre { line, .. } | Block::Math { line, .. } | Block::Heading { line, .. } | Block::Quote { line, .. } | Block::List { line, .. } | Block::Table { line, .. } => Some(*line),
+        Block::Para { line, text } if !is_tag_line(text) => Some(*line),
+        Block::Para { .. } | Block::Image { .. } | Block::Mermaid { .. } | Block::Rule => None,
+    }
 }
 
 /// One block with its CSS top and bottom margins (collapsed by the caller).

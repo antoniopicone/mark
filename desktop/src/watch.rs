@@ -103,6 +103,10 @@ pub fn start(root: PathBuf, waker: Option<rune::Waker>) -> Watcher {
 /// theme's files change.
 pub fn watch_theme(waker: rune::Waker) -> Arc<AtomicBool> {
     let flag = Arc::new(AtomicBool::new(false));
+    // Omarchy is a Linux desktop. Elsewhere the thread would wake every 1.5 s for nothing.
+    if !cfg!(target_os = "linux") {
+        return flag;
+    }
     let f2 = flag.clone();
     let _ = std::thread::Builder::new().name("mark-theme".into()).spawn(move || {
         let stamp = || {

@@ -121,7 +121,7 @@ fn preview_head(s: &App, cx: &mut Cx<App>) -> usize {
     }
     let Some(top) = cx.window_layout("doc-scroll").map(|r| r[1]) else { return 0 };
     let mut cur = 0;
-    for (i, h) in crate::md::headings(s.active_text()).iter().enumerate() {
+    for (i, h) in s.memo.doc(s.active_text()).headings().iter().enumerate() {
         if let Some(r) = cx.window_layout(&format!("pv-{}", h.line)) {
             if r[1] <= top + 100.0 {
                 cur = i;

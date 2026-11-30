@@ -580,7 +580,7 @@ fn search_panel(v: V) -> El {
                 .child(icon(&CLOSE, 8.0).color(p.mute)),
         );
     }
-    let results = if q.is_empty() { Vec::new() } else { md::search(s.files(), &q) };
+    let results = if q.is_empty() { Default::default() } else { s.memo.search(s.files(), &q, s.files_gen) };
     let total: usize = results.iter().map(|r| r.hits.len()).sum();
     let summary = if q.is_empty() {
         l.t("ui.searches_every_note_in_this_folder").to_string()
@@ -661,12 +661,12 @@ fn floor_char(s: &str, mut i: usize) -> usize {
 
 fn tags_panel(v: V) -> El {
     let p = v.p;
-    let tags = md::tags(v.s.files());
+    let tags = v.s.memo.tags(v.s.files(), v.s.files_gen);
     let mut c = col().key("tags").w_full();
     if tags.is_empty() {
         return c.child(label(v.lang().t("ui.no_tags_yet_write_something_in_a_note"), sans(13.0, 400.0), p.mute).py(6.0).px(22.0).wrap());
     }
-    for (tag, n) in tags {
+    for (tag, n) in tags.iter() {
         let t = tag.clone();
         c = c.child(
             row()

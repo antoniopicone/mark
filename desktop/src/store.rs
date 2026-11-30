@@ -67,7 +67,7 @@ impl Default for Settings {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Sync {
     pub provider: String,
@@ -91,7 +91,7 @@ impl Default for Sync {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Mcp {
     pub enabled: bool,
@@ -103,6 +103,34 @@ pub struct Mcp {
     pub hidden: Vec<String>,
     pub token: String,
     pub tools: BTreeMap<String, bool>,
+}
+
+/// Prints no passphrase and no provider keys, so a debug print cannot leak them.
+impl std::fmt::Debug for Sync {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Sync")
+            .field("provider", &self.provider)
+            .field("when", &self.when)
+            .field("encrypt", &self.encrypt)
+            .field("connected", &self.connected)
+            .field("last_sync", &self.last_sync)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Prints no access token.
+impl std::fmt::Debug for Mcp {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Mcp")
+            .field("enabled", &self.enabled)
+            .field("transport", &self.transport)
+            .field("port", &self.port)
+            .field("access", &self.access)
+            .field("confirm", &self.confirm)
+            .field("hidden", &self.hidden)
+            .field("tools", &self.tools)
+            .finish_non_exhaustive()
+    }
 }
 
 pub const MCP_TOOLS: [(&str, &str, bool); 8] = [
@@ -140,23 +168,20 @@ impl Mcp {
     }
 }
 
-/// A random `qk_` token, 28 characters from an unambiguous alphabet.
+/// A random `qk_` token, 28 characters from an unambiguous alphabet (about 141 bits).
+/// The bytes come from the system's secure random source on every platform, Windows too, and
+/// bytes past the largest multiple of the alphabet's size are dropped, so every character is
+/// equally likely.
 pub fn new_token() -> String {
-    let a = b"abcdefghijkmnopqrstuvwxyz23456789";
-    let mut seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(7, |d| d.as_nanos() as u64);
-    seed ^= std::process::id() as u64;
-    let mut bytes = [0u8; 28];
-    if std::fs::File::open("/dev/urandom").and_then(|mut f| std::io::Read::read_exact(&mut f, &mut bytes)).is_err() {
-        for b in &mut bytes {
-            seed ^= seed << 13;
-            seed ^= seed >> 7;
-            seed ^= seed << 17;
-            *b = seed as u8;
-        }
-    }
+    const A: &[u8] = b"abcdefghijkmnopqrstuvwxyz23456789";
+    let limit = (256 / A.len() * A.len()) as u8;
     let mut t = String::from("qk_");
-    for b in bytes {
-        t.push(a[b as usize % a.len()] as char);
+    while t.len() < 3 + 28 {
+        for b in crate::sync::crypto::random(32) {
+            if b < limit && t.len() < 3 + 28 {
+                t.push(A[b as usize % A.len()] as char);
+            }
+        }
     }
     t
 }
@@ -242,11 +267,26 @@ pub fn save(p: &Persist) -> std::io::Result<()> {
         std::fs::create_dir_all(d)?;
     }
     let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_vec_pretty(p).unwrap_or_default())?;
+    let bytes = serde_json::to_vec_pretty(p).unwrap_or_default();
+    // The file is made readable by the user only, before any byte goes in, so the sync keys
+    // are never readable by other accounts, not even for a moment.
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    {
+        use std::io::Write;
+        let mut f = opts.open(&tmp)?;
+        // A tmp file left by an older version keeps its mode, so set it again.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        }
+        f.write_all(&bytes)?;
     }
     std::fs::rename(&tmp, &path)
 }

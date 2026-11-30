@@ -259,21 +259,7 @@ fn apply(op: &Op) -> std::io::Result<()> {
             std::fs::rename(root.join(from), dst)
         }
         Op::WriteBytes { root, rel, bytes } => write_atomic(&root.join(rel), bytes),
-        Op::Delete { root, rel } => {
-            // Move the file to `.trash` inside the folder, so it can come back.
-            let src = root.join(rel);
-            let trash = root.join(".trash");
-            std::fs::create_dir_all(&trash)?;
-            let name = rel.replace('/', " - ");
-            let (stem, ext) = name.rsplit_once('.').map_or((name.as_str(), "md"), |(s, e)| (s, e));
-            let mut dst = trash.join(&name);
-            let mut n = 2;
-            while dst.exists() {
-                dst = trash.join(format!("{stem} {n}.{ext}"));
-                n += 1;
-            }
-            std::fs::rename(src, dst)
-        }
+        Op::Delete { root, rel } => trash(root, rel),
         Op::DeleteFolder { root, rel } => {
             let src = root.join(rel);
             if !src.is_dir() {
@@ -293,6 +279,41 @@ fn apply(op: &Op) -> std::io::Result<()> {
         Op::Mkdir { root, rel } => std::fs::create_dir_all(root.join(rel)),
         Op::SaveState(p) => crate::store::save(p),
         Op::Barrier(_) | Op::SaveSyncBase { .. } => Ok(()),
+    }
+}
+
+/// Moves the file `rel` to `.trash` inside the folder, so it can come back. A name already in
+/// the trash gets a number, so nothing in the trash is overwritten.
+pub fn trash(root: &Path, rel: &str) -> std::io::Result<()> {
+    let src = root.join(rel);
+    let trash = root.join(".trash");
+    std::fs::create_dir_all(&trash)?;
+    let name = rel.replace('/', " - ");
+    let (stem, ext) = name.rsplit_once('.').map_or((name.as_str(), "md"), |(s, e)| (s, e));
+    let mut dst = trash.join(&name);
+    let mut n = 2;
+    while dst.exists() {
+        dst = trash.join(format!("{stem} {n}.{ext}"));
+        n += 1;
+    }
+    std::fs::rename(src, dst)
+}
+
+/// Whether `rel` stays inside `root` on disk, with links followed: no folder on its way is a
+/// link that leads out of the notes folder. The file itself need not exist yet.
+pub fn stays_inside(root: &Path, rel: &str) -> bool {
+    let Ok(real_root) = root.canonicalize() else { return false };
+    // The deepest part of the path that exists decides where the rest goes.
+    let mut p = root.join(rel);
+    loop {
+        // `canonicalize` follows every link on the way, the last part's too. A link that leads
+        // nowhere fails it, and counts as outside.
+        if std::fs::symlink_metadata(&p).is_ok() {
+            return p.canonicalize().is_ok_and(|real| real.starts_with(&real_root));
+        }
+        if !p.pop() {
+            return false;
+        }
     }
 }
 

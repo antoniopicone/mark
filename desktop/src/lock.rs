@@ -73,7 +73,7 @@ fn parts(text: &str) -> Result<(Vec<u8>, u32, Vec<u8>), String> {
     let head: Vec<&str> = lines.next().ok_or_else(bad)?.split_whitespace().collect();
     match head.as_slice() {
         [m, "v1", "pbkdf2-sha256", iterations, salt] if *m == MAGIC => {
-            let iterations: u32 = iterations.parse().map_err(|_| bad())?;
+            let iterations: u32 = iterations.parse().ok().filter(|n| crypto::ITERATIONS_RANGE.contains(n)).ok_or_else(bad)?;
             let salt = b64().decode(salt).map_err(|_| bad())?;
             // The body is every line after the notice, joined.
             let body: String = lines.filter(|l| !l.trim().is_empty() && *l != NOTICE).map(str::trim).collect();
@@ -125,6 +125,8 @@ mod tests {
         let other = Key { keys: crypto::derive("other", b"fedcba9876543210", 1000), salt: b"fedcba9876543210".to_vec(), iterations: 1000 };
         assert!(open_with(&key, &seal(&other, "x")).is_err());
         assert!(open(&locked.replace(" v1 ", " v9 "), "tiger lily").unwrap_err().contains("newer format"));
+        // A file that asks for billions of iterations would hang the app: it is refused at once.
+        assert!(open(&locked.replace(" 1000 ", " 4000000000 "), "tiger lily").is_err());
         // Two seals of one text differ, because each has its own nonce.
         assert_ne!(seal(&key, text), seal(&key, text));
         assert!(!is_locked("# A note"));

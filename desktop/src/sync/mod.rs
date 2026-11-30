@@ -246,7 +246,11 @@ fn open_format(store: &dyn Store, r: &Remote, create: bool) -> Result<Option<cry
         (true, true) => {}
     }
     let salt = f.salt.as_deref().and_then(|s| b64().decode(s).ok()).ok_or("The remote format has no salt.")?;
-    let k = crypto::derive(&r.pass, &salt, f.iterations.unwrap_or(crypto::ITERATIONS));
+    let iterations = f.iterations.unwrap_or(crypto::ITERATIONS);
+    if !crypto::ITERATIONS_RANGE.contains(&iterations) {
+        return Err("The remote format asks for a key derivation Mark does not accept.".into());
+    }
+    let k = crypto::derive(&r.pass, &salt, iterations);
     let check = f.check.as_deref().and_then(|s| b64().decode(s).ok()).ok_or("The remote format has no check value.")?;
     match crypto::open(&k, &check) {
         Ok(v) if v == b"mark" => Ok(Some(k)),
@@ -491,7 +495,7 @@ fn run_with_pins(store: &dyn Store, r: &Remote, root: &Path, device: &str, bp: &
     let mut steps = Vec::new();
     for p in &paths {
         // A path that leaves the notes folder, or is neither a note nor an image, is skipped.
-        if p.split('/').any(|s| s == ".." || s.starts_with('.') || s.is_empty()) || !(p.to_lowercase().ends_with(".md") || md::is_image(p)) {
+        if !md::safe_rel(p) || !(p.to_lowercase().ends_with(".md") || md::is_image(p)) {
             continue;
         }
         let l = local.get(p);
@@ -615,7 +619,8 @@ fn run_with_pins(store: &dyn Store, r: &Remote, root: &Path, device: &str, bp: &
     };
     let mut new_dirs = BTreeSet::new();
     let mut all_dirs: BTreeSet<String> = local_dirs.clone();
-    all_dirs.extend(manifest.folders.iter().cloned());
+    // A remote folder that would leave the notes folder is skipped, as paths are.
+    all_dirs.extend(manifest.folders.iter().filter(|f| md::safe_rel(f)).cloned());
     all_dirs.extend(base_dirs.iter().cloned());
     for f in &all_dirs {
         let (here, there, before) = (local_dirs.contains(f), manifest.folders.contains(f), base_dirs.contains(f));

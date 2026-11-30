@@ -165,9 +165,16 @@ fn read_tag(s: &str) -> Option<(String, Vec<(String, String)>, usize, bool)> {
     }
 }
 
+/// Elements nested deeper than this give their content to the element above them. Real pages
+/// and documents stay far below it. A paste nested hundreds of thousands deep would otherwise
+/// take quadratic time here and overflow the stack in the recursive walks that follow.
+const MAX_DEPTH: usize = 100;
+
 fn parse(html: &str) -> Vec<Node> {
     // The open elements, each with its children so far. The first entry is the root.
     let mut stack: Vec<(String, Vec<(String, String)>, Vec<Node>)> = vec![(String::new(), Vec::new(), Vec::new())];
+    // Opening tags dropped at `MAX_DEPTH`: as many closing tags are dropped too.
+    let mut dropped = 0usize;
     fn close(stack: &mut Vec<(String, Vec<(String, String)>, Vec<Node>)>) {
         if stack.len() > 1 {
             let (tag, attrs, kids) = stack.pop().unwrap_or_default();
@@ -197,6 +204,10 @@ fn parse(html: &str) -> Vec<Node> {
             i = rest.find('>').map_or(html.len(), |e| lt + 1 + e + 1);
         } else if let Some(r) = rest.strip_prefix('/') {
             match read_tag(r) {
+                Some((name, _, len, _)) if dropped > 0 && !VOID.contains(&name.as_str()) => {
+                    dropped -= 1;
+                    i = lt + 2 + len;
+                }
                 Some((name, _, len, _)) => {
                     if let Some(at) = open(&stack, &name).filter(|&a| a > 0) {
                         while stack.len() > at {
@@ -244,6 +255,8 @@ fn parse(html: &str) -> Vec<Node> {
                         if let Some(top) = stack.last_mut() {
                             top.2.push(Node::El { tag: name, attrs, kids: Vec::new() });
                         }
+                    } else if stack.len() > MAX_DEPTH {
+                        dropped += 1;
                     } else {
                         stack.push((name, attrs, Vec::new()));
                     }
@@ -686,6 +699,18 @@ mod tests {
         assert!(!has_formatting("<p>Just a sentence.</p><div>Another one.</div>"));
         assert!(has_formatting("<p>A <a href=\"https://a.b\">link</a></p>"));
         assert!(has_formatting("<h2>Heading</h2>"));
+    }
+
+    /// A paste nested far too deep converts quickly and does not overflow the stack.
+    #[test]
+    fn deep_nesting() {
+        let n = 200_000;
+        let html = format!("{}<b>deep</b>{}<p>after</p>", "<span>".repeat(n), "</span>".repeat(n));
+        let t = std::time::Instant::now();
+        let md = std::thread::Builder::new().stack_size(1 << 20).spawn(move || convert(&html)).unwrap().join().unwrap();
+        // Past the depth limit the tags go and their text stays.
+        assert!(md.contains("deep") && md.contains("after"), "{md}");
+        assert!(t.elapsed().as_secs_f64() < 5.0, "{:?}", t.elapsed());
     }
 
     #[test]
