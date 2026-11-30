@@ -12,6 +12,9 @@ path = "src/main.rs"
 [dependencies]
 # Rune at bf3f9d4, plus the bounce at the ends of a trackpad scroll (vendor/rune/MARK.md).
 rune = { path = "vendor/rune", default-features = false, features = ["accessibility", "dbus", "svg", "native-file-dialog"] }
+# Mermaid diagrams in the preview. Without `layout-elk`: its engine is under the EPL, not MIT.
+merman = { version = "0.11", default-features = false, features = ["all-diagrams", "svg", "layout-cytoscape"] }
+resvg = { version = "0.45", default-features = false, features = ["text", "system-fonts", "memmap-fonts"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Sync: HTTPS requests, request signing, and encryption before upload.

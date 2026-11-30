@@ -998,6 +998,8 @@ pub enum Block {
     /// A line of nothing but images.
     Image { line: usize, images: Vec<Img> },
     Pre { line: usize, text: String },
+    /// A fenced code block marked `mermaid`: a diagram.
+    Mermaid { line: usize, text: String },
     /// A display LaTeX math block (`$$...$$`).
     Math { line: usize, text: String },
     Heading { line: usize, level: usize, index: usize, text: String },
@@ -1191,6 +1193,8 @@ pub fn blocks(text: &str) -> Vec<Block> {
             continue;
         }
         if ln.trim_start().starts_with("```") {
+            let info = ln.trim_start().trim_start_matches('`');
+            let mermaid = info.split_whitespace().next().is_some_and(|w| w.trim_matches(['{', '}']).eq_ignore_ascii_case("mermaid"));
             let mut buf = Vec::new();
             i += 1;
             while i < lines.len() && !lines[i].trim_start().starts_with("```") {
@@ -1198,7 +1202,8 @@ pub fn blocks(text: &str) -> Vec<Block> {
                 i += 1;
             }
             i += 1;
-            out.push(Block::Pre { line: start, text: buf.join("\n") });
+            let text = buf.join("\n");
+            out.push(if mermaid { Block::Mermaid { line: start, text } } else { Block::Pre { line: start, text } });
             continue;
         }
         if let Some(inner) = single_line_math_block(ln) {
@@ -1495,6 +1500,8 @@ mod table_tests {
         assert!(matches!(&blocks("a\n---")[..], [Block::Para { .. }, Block::Rule]));
         // A table in code stays code.
         assert!(matches!(&blocks("```\n| a |\n|---|\n```")[..], [Block::Pre { .. }]));
+        assert!(matches!(&blocks("```Mermaid\nflowchart TD\n```")[..], [Block::Mermaid { text, .. }] if text == "flowchart TD"));
+        assert!(matches!(&blocks("```mermaidx\na\n```")[..], [Block::Pre { .. }]));
         // A list item ends where a table starts.
         let b = blocks("- item\n| a |\n| - |");
         assert!(matches!(&b[..], [Block::List { .. }, Block::Table { .. }]), "{b:?}");

@@ -43,6 +43,12 @@ Sync stays off for a folder that Mark opens only to show a file in it, because t
 - Turns formatted text that you paste into Markdown. A copy from a web page, a document or a mail app keeps its headings, bold, italic, links, lists, quotes, code blocks and tables. A copy with no formatting, such as one from a code editor, pastes as plain text, and so does every paste inside a code block.
 - Makes a link when you paste a web address over selected text: `[text](https://…)`.
 
+### Diagrams
+
+The preview draws a fenced code block marked `mermaid` as a diagram, in the colours of the theme. Source mode shows its text. [merman](https://github.com/Latias94/merman) lays diagrams out in Rust, with no browser, and Mark sends nothing anywhere. A diagram cannot read files of your computer. A diagram with an error shows what is wrong, above its source. So does a diagram longer than 20,000 bytes.
+
+merman follows Mermaid, but it is another program, so some diagrams can look different from mermaid.js. Mark leaves out its ELK layout, which is under the EPL license, so `layout: elk` does not work. Diagrams are pictures: you cannot select their text, and their links and clicks do nothing.
+
 ### Images
 
 - Shows images in the preview: `![alt](path)` relative to the note, `![[name.png]]` anywhere in the folder, and `https://` images. PNG, JPEG, GIF, WebP, BMP, SVG and AVIF work.
