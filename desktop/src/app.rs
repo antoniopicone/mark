@@ -147,6 +147,7 @@ pub struct App {
     pub new_folder: Option<crate::folders::NewFolder>,
     pub sync: crate::sync::app::SyncState,
     pub images: crate::images::Images,
+    pub diagrams: crate::mermaid::Diagrams,
     /// Files are dragged over the note.
     pub drop_over: bool,
     /// Locked notes open for reading and editing, by path. The plain text lives only here and
@@ -222,6 +223,7 @@ pub fn init() -> App {
         new_folder: None,
         sync: Default::default(),
         images: Default::default(),
+        diagrams: Default::default(),
         drop_over: false,
         unlocked: HashMap::new(),
         lock_dialog: None,
@@ -463,6 +465,7 @@ impl App {
         changed |= self.poll_sync(t, tx);
         changed |= self.poll_update(t, tx);
         changed |= self.images.poll();
+        changed |= self.diagrams.poll(self.images.cache.as_ref());
         changed |= self.poll_dictation(tx);
         if self.theme_changed.as_ref().is_some_and(|f| f.swap(false, std::sync::atomic::Ordering::SeqCst)) {
             changed |= crate::theme::reload_omarchy();
@@ -479,6 +482,7 @@ impl App {
 
     pub fn set_waker(&mut self, w: rune::Waker) {
         self.images.start(w.clone());
+        self.diagrams.start(w.clone());
         self.theme_changed = Some(crate::watch::watch_theme(w.clone()));
         crate::open::watch(w.clone());
         self.waker = Some(w);

@@ -250,17 +250,8 @@ fn block(v: V, look: &Look, names: &md::Names, b: Block) -> (f32, f32, El) {
             }
             (em * 0.4, em * 0.95, c)
         }
-        Block::Pre { line, text: t } => {
-            let style = TextStyle::new((em * 0.74).round(), 400.0).family(look.mono).lh((em * 0.74).round() * 1.65);
-            let e = el()
-                .key(format!("pv-{line}"))
-                .w_full()
-                .radius(8.0)
-                .fill(p.code)
-                .scroll_x()
-                .child(el().py(14.0).px(18.0).child(text(if t.is_empty() { " ".into() } else { t }).font(style).color(p.ink2)));
-            (em * 1.2, em * 1.3, e)
-        }
+        Block::Pre { line, text: t } => (em * 1.2, em * 1.3, source_block(p, look, t).key(format!("pv-{line}"))),
+        Block::Mermaid { line, text: t } => (em * 1.2, em * 1.3, diagram(v, look, t).key(format!("pv-{line}"))),
         Block::Math { line, text: t } => {
             let rendered = crate::latex::render(&t);
             let size = (em * 1.12).round();
@@ -438,6 +429,45 @@ fn table(v: V, look: &Look, names: &md::Names, line: usize, align: &[md::Align],
     }
     // The right edge fades while columns are hidden past it.
     col().key(key).w_full().scroll_x().scroll_edge_fade(32.0).child(t)
+}
+
+/// The source of a code block, which scrolls sideways.
+fn source_block(p: &Pal, look: &Look, t: String) -> El {
+    let em = look.size;
+    let style = TextStyle::new((em * 0.74).round(), 400.0).family(look.mono).lh((em * 0.74).round() * 1.65);
+    el()
+        .w_full()
+        .radius(8.0)
+        .fill(p.code)
+        .scroll_x()
+        .child(el().py(14.0).px(18.0).child(text(if t.is_empty() { " ".into() } else { t }).font(style).color(p.ink2)))
+}
+
+/// A Mermaid diagram at its own size, or narrower to fit the column. One that can't be drawn
+/// shows why, above its source.
+fn diagram(v: V, look: &Look, source: String) -> El {
+    let p = v.p;
+    let l = v.lang();
+    let alt = l.pick("Mermaid diagram", "Diagramma Mermaid");
+    match v.s.diagrams.get(&source, crate::mermaid::Colors::of(p), theme::scale()) {
+        crate::mermaid::Diagram::Ready(image, [w, h]) => {
+            // The box has the diagram's shape before its pixels arrive, so nothing below moves.
+            let pic = el().pixels(image.pixels()).w_full().max_w(w).aspect_ratio(w / h).role("img").label(alt).help(source);
+            row().w_full().justify_center().child(pic)
+        }
+        crate::mermaid::Diagram::Drawing => el().w_full().h(look.size * 8.0).radius(8.0).fill(p.code).role("img").label(alt),
+        crate::mermaid::Diagram::Failed(e) => {
+            let msg = match l {
+                crate::i18n::Lang::En => format!("Could not draw the diagram: {e}"),
+                crate::i18n::Lang::It => format!("Impossibile disegnare il diagramma: {e}"),
+            };
+            col()
+                .w_full()
+                .gap(8.0)
+                .child(label(msg, theme::sans(look.size * 0.8, 400.0), p.err).wrap().w_full())
+                .child(source_block(p, look, source))
+        }
+    }
 }
 
 /// One image at its own size, or narrower to fit the column. A box holds its place while it
