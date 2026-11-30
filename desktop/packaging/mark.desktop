@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Mark
+GenericName=Markdown Editor
+Comment=A plain editor for folders of Markdown files
+Exec=mark %F
+Icon=mark
+Terminal=false
+Categories=Office;TextEditor;Utility;
+MimeType=inode/directory;text/markdown;
+StartupWMClass=mark
+Keywords=markdown;notes;editor;wiki;
