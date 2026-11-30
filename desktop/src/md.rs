@@ -22,6 +22,15 @@ pub fn strip_md(p: &str) -> &str {
     if p.len() >= 3 && p[p.len() - 3..].eq_ignore_ascii_case(".md") { &p[..p.len() - 3] } else { p }
 }
 
+/// A path from outside the app (a sync manifest, an MCP call) that stays inside the notes
+/// folder on every system: relative, `/`-separated, with no empty, `.`, `..` or hidden parts and
+/// no control characters. On Windows a backslash is a separator and a colon names a drive or a
+/// stream, so neither may appear there.
+pub fn safe_rel(p: &str) -> bool {
+    let bad_char = |c: char| c.is_control() || (cfg!(windows) && matches!(c, '\\' | ':'));
+    !p.is_empty() && p.len() <= 4096 && !p.chars().any(bad_char) && p.split('/').all(|s| !s.is_empty() && !s.starts_with('.'))
+}
+
 /// Makes a name safe as a file name: path separators and colons become dashes.
 pub fn clean_name(s: &str) -> String {
     s.chars().map(|c| if matches!(c, '\\' | '/' | ':') { '-' } else { c }).collect::<String>().trim().to_string()
@@ -454,7 +463,7 @@ pub fn strip_math_delims(tok: &str) -> &str {
 // ---------- Tables (GitHub Flavored Markdown) ----------
 
 /// The alignment of a table column, from the colons in its delimiter cell.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Align {
     #[default]
     Left,
@@ -758,32 +767,29 @@ pub fn backlinks(files: &BTreeMap<String, String>, active: &str) -> Vec<(String,
 
 /// Counts words as the prototype does: letter or number runs, fenced code left out.
 pub fn words(t: &str) -> usize {
-    let mut text = String::with_capacity(t.len());
+    // A line break ends a word, so each line counts on its own, with no copy of the text.
     let mut fence = false;
-    let mut lines = t.split('\n').peekable();
-    while let Some(ln) = lines.next() {
+    let mut n = 0;
+    for ln in t.split('\n') {
         if ln.starts_with("```") || (fence && ln.contains("```")) {
             fence = !fence;
-            text.push(' ');
             continue;
         }
-        if !fence {
-            text.push_str(ln);
+        if fence {
+            continue;
         }
-        text.push('\n');
-    }
-    let mut n = 0;
-    let mut in_word = false;
-    for c in text.chars() {
-        let starts = c.is_alphanumeric();
-        let cont = starts || c == '\'' || c == '’' || c == '-';
-        if in_word {
-            if !cont {
-                in_word = false;
+        let mut in_word = false;
+        for c in ln.chars() {
+            let starts = c.is_alphanumeric();
+            let cont = starts || c == '\'' || c == '’' || c == '-';
+            if in_word {
+                if !cont {
+                    in_word = false;
+                }
+            } else if starts {
+                in_word = true;
+                n += 1;
             }
-        } else if starts {
-            in_word = true;
-            n += 1;
         }
     }
     n
@@ -983,7 +989,7 @@ pub fn rewrite_links(text: &str, old: &str, new: &str) -> String {
 
 // ---------- Preview blocks ----------
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Hash)]
 pub struct Item {
     pub indent: usize,
     pub marker: String,
@@ -993,7 +999,7 @@ pub struct Item {
     pub line: usize,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Hash)]
 pub enum Block {
     /// A line of nothing but images.
     Image { line: usize, images: Vec<Img> },
@@ -1031,7 +1037,7 @@ pub fn is_image(path: &str) -> bool {
 }
 
 /// An image in a note: `![alt](src)`, or `![[name]]` as other Markdown apps write an embed.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Hash)]
 pub struct Img {
     pub alt: String,
     pub src: String,
@@ -1539,5 +1545,25 @@ mod math_tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+}
+
+#[cfg(test)]
+mod safe_rel_tests {
+    use super::*;
+
+    /// Paths from a sync manifest or an MCP call that would leave the notes folder.
+    #[test]
+    fn paths_stay_inside_the_folder() {
+        for ok in ["A.md", "Drafts/Plan.md", "attachments/Pasted image 1.png", "Blåbær/Ünïcode.md"] {
+            assert!(safe_rel(ok), "{ok}");
+        }
+        for bad in ["", "/etc/passwd", "../x.md", "a/../../x.md", "a//b.md", ".mark/format.json", "a/.hidden.md", "a/\0.md", "a/\n.md"] {
+            assert!(!safe_rel(bad), "{bad:?}");
+        }
+        // Windows reads these as a drive, a stream or a separator.
+        assert_eq!(safe_rel("C:/Windows/x.md"), !cfg!(windows));
+        assert_eq!(safe_rel("a\\..\\..\\x.md"), !cfg!(windows));
+        assert_eq!(safe_rel("note.md:stream"), !cfg!(windows));
     }
 }

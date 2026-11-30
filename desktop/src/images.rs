@@ -103,9 +103,62 @@ impl Images {
     }
 }
 
+/// Whether `ip` is an address on the public internet. A note can come from anyone, and its
+/// images must not make this computer send requests to itself (the MCP server), to the local
+/// network (a router's admin page) or to a cloud metadata service.
+fn is_public(ip: std::net::IpAddr) -> bool {
+    use std::net::IpAddr;
+    match ip {
+        IpAddr::V4(v4) => {
+            let [a, b, ..] = v4.octets();
+            !(v4.is_private()
+                || v4.is_loopback()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
+                || v4.is_documentation()
+                || v4.is_multicast()
+                || a == 0
+                // Shared address space (carrier-grade NAT), 100.64.0.0/10.
+                || (a == 100 && (64..128).contains(&b))
+                // Benchmarking, 198.18.0.0/15, and reserved, 240.0.0.0/4.
+                || (a == 198 && (b == 18 || b == 19))
+                || a >= 240)
+        }
+        IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_public(IpAddr::V4(v4));
+            }
+            let first = v6.segments()[0];
+            !(v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                // Unique local fc00::/7 and link-local fe80::/10.
+                || (first & 0xfe00) == 0xfc00
+                || (first & 0xffc0) == 0xfe80)
+        }
+    }
+}
+
+/// Resolves a host for a web image, keeping only public addresses. ureq asks it again for each
+/// redirect, so a redirect to a local address fails too.
+fn public_only(netloc: &str) -> std::io::Result<Vec<std::net::SocketAddr>> {
+    use std::net::ToSocketAddrs;
+    let addrs: Vec<_> = netloc.to_socket_addrs()?.filter(|a| is_public(a.ip())).collect();
+    if addrs.is_empty() {
+        return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "the image is on this computer or its local network"));
+    }
+    Ok(addrs)
+}
+
 fn fetch(url: &str) -> Result<Vec<u8>, String> {
     use std::io::Read;
-    let agent = ureq::AgentBuilder::new().timeout_connect(std::time::Duration::from_secs(10)).timeout(std::time::Duration::from_secs(30)).build();
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(std::time::Duration::from_secs(10))
+        .timeout(std::time::Duration::from_secs(30))
+        .redirects(5)
+        .resolver(public_only)
+        .build();
     let resp = agent.get(url).call().map_err(|e| e.to_string())?;
     let mut out = Vec::new();
     resp.into_reader().take(MAX_BYTES).read_to_end(&mut out).map_err(|e| e.to_string())?;
@@ -388,6 +441,18 @@ fn is_web_address(s: &str) -> bool {
 #[cfg(test)]
 mod paste_tests {
     use super::*;
+
+    #[test]
+    fn web_images_reach_only_the_internet() {
+        for local in ["127.0.0.1", "10.1.2.3", "192.168.1.1", "172.16.0.1", "169.254.169.254", "100.64.0.1", "0.0.0.0", "::1", "fd00::1", "fe80::1", "::ffff:127.0.0.1"] {
+            assert!(!is_public(local.parse().unwrap()), "{local}");
+        }
+        for public in ["93.184.215.14", "1.1.1.1", "2606:4700::1111"] {
+            assert!(is_public(public.parse().unwrap()), "{public}");
+        }
+        assert!(public_only("127.0.0.1:3917").is_err());
+        assert!(fetch("http://127.0.0.1:3917/mcp").is_err());
+    }
 
     #[test]
     fn code_blocks_and_addresses() {

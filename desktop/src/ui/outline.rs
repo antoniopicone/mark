@@ -15,7 +15,8 @@ pub fn outline(v: V) -> El {
     let s = v.s;
     let l = v.lang();
     let doc = s.active_text();
-    let heads = md::headings(doc);
+    let info = s.memo.doc(doc);
+    let heads = info.headings();
     let caret = s.active.as_ref().and_then(|a| s.edits.get(a)).map_or(0, |e| e.focus.min(doc.len()));
     let (line, _) = md::line_col(doc, caret);
     let cur = if s.mode == Mode::Source {
@@ -51,7 +52,7 @@ pub fn outline(v: V) -> El {
         c = c.child(label(l.t("ui.no_headings_in_this_note"), sans(12.5, 400.0), p.mute).py(2.0).px(10.0));
     }
     c = c.child(text(l.t("ui.linked_from")).font(mono(11.0, 400.0)).color(p.mute).pt(26.0).px(10.0).pb(8.0));
-    let mut back = s.active.as_ref().map(|a| md::backlinks(s.files(), a)).unwrap_or_default();
+    let mut back = s.active.as_ref().map(|a| s.memo.backlinks(s.files(), a, s.others_gen).as_ref().clone()).unwrap_or_default();
     if let Some(vault) = &s.vault {
         back.sort_by_key(|(p, _)| (vault.born.get(p).copied().unwrap_or(u128::MAX), p.clone()));
     }
@@ -107,7 +108,7 @@ pub fn status(v: V) -> El {
             crate::i18n::Lang::It => format!("Riga {}, Col {}", line + 1, col_ + 1),
         }
     };
-    let wc = md::words(doc);
+    let wc = s.memo.doc(doc).words();
     let word_label = if !sel.is_empty() {
         l.words_of(md::words(sel), wc)
     } else {

@@ -271,7 +271,7 @@ pub struct Gcs {
     pub bucket: String,
     pub prefix: String,
     email: String,
-    key: rsa::RsaPrivateKey,
+    key: rsa::PrivateKey,
     token_uri: String,
     token: std::sync::Mutex<Option<(String, Instant)>>,
     agent: ureq::Agent,
@@ -284,13 +284,14 @@ impl Gcs {
         let email = s("client_email").ok_or("The key file has no client_email.")?;
         let pem = s("private_key").ok_or("The key file has no private_key.")?;
         use rsa::pkcs8::DecodePrivateKey;
-        let key = rsa::RsaPrivateKey::from_pkcs8_pem(&pem).map_err(|_| "The private key in the key file could not be read.".to_string())?;
+        let key = rsa::PrivateKey::from_pkcs8_pem(&pem).map_err(|_| "The private key in the key file could not be read.".to_string())?;
         Ok(Gcs {
             bucket: bucket.trim().to_string(),
             prefix: prefix.to_string(),
             email,
             key,
-            token_uri: s("token_uri").unwrap_or_else(|| "https://oauth2.googleapis.com/token".into()),
+            // The signed request for a token goes only to Google, over TLS.
+            token_uri: s("token_uri").filter(|u| u.starts_with("https://") && u.split('/').nth(2).is_some_and(|h| h == "googleapis.com" || h.ends_with(".googleapis.com"))).unwrap_or_else(|| "https://oauth2.googleapis.com/token".into()),
             token: Default::default(),
             agent: agent(),
         })

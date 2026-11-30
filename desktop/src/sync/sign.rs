@@ -1,7 +1,7 @@
 //! Request signing: AWS Signature Version 4 (S3 and the S3-compatible stores, Google Cloud
 //! HMAC keys) and Azure Shared Key. Plus the UTC dates both need.
 
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use sha2::{Digest, Sha256};
 
 type HmacSha256 = Hmac<Sha256>;

@@ -6,12 +6,32 @@ use aes_gcm::{Aes256Gcm, Nonce};
 use super::sign::{hex, hmac};
 
 pub const ITERATIONS: u32 = 600_000;
+/// The iteration counts a file may ask for. A count read from a locked note or a remote
+/// format file comes from outside, and a huge one would hang the app in the key derivation.
+pub const ITERATIONS_RANGE: std::ops::RangeInclusive<u32> = 1_000..=10_000_000;
 const MAGIC: &[u8] = b"MARK1";
 
 #[derive(Clone)]
 pub struct Keys {
     enc: [u8; 32],
     names: [u8; 32],
+}
+
+/// Wipes the key bytes, so a freed key does not stay readable in memory.
+impl Drop for Keys {
+    fn drop(&mut self) {
+        wipe(&mut self.enc);
+        wipe(&mut self.names);
+    }
+}
+
+/// Zeroes `b` with volatile writes, which the compiler cannot drop as dead stores.
+fn wipe(b: &mut [u8]) {
+    for x in b.iter_mut() {
+        // SAFETY: `x` is a valid, aligned, exclusive reference to a byte.
+        unsafe { std::ptr::write_volatile(x, 0) };
+    }
+    std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
 }
 
 /// 64 bytes from the passphrase: the first 32 encrypt, the last 32 name the objects.
@@ -22,6 +42,7 @@ pub fn derive(pass: &str, salt: &[u8], iterations: u32) -> Keys {
     let mut names = [0u8; 32];
     enc.copy_from_slice(&out[..32]);
     names.copy_from_slice(&out[32..]);
+    wipe(&mut out);
     Keys { enc, names }
 }
 
@@ -35,7 +56,8 @@ pub fn random(n: usize) -> Vec<u8> {
 pub fn seal(k: &Keys, plain: &[u8]) -> Vec<u8> {
     let cipher = Aes256Gcm::new_from_slice(&k.enc).expect("32-byte key");
     let nonce = random(12);
-    let ct = cipher.encrypt(Nonce::from_slice(&nonce), plain).expect("AES-GCM encrypts any length");
+    let n = Nonce::try_from(nonce.as_slice()).expect("12-byte nonce");
+    let ct = cipher.encrypt(&n, plain).expect("AES-GCM encrypts any length");
     let mut out = Vec::with_capacity(MAGIC.len() + 12 + ct.len());
     out.extend_from_slice(MAGIC);
     out.extend_from_slice(&nonce);
@@ -49,7 +71,8 @@ pub fn open(k: &Keys, data: &[u8]) -> Result<Vec<u8>, String> {
     }
     let cipher = Aes256Gcm::new_from_slice(&k.enc).expect("32-byte key");
     let (nonce, ct) = data[MAGIC.len()..].split_at(12);
-    cipher.decrypt(Nonce::from_slice(nonce), ct).map_err(|_| "The passphrase does not open the remote notes.".to_string())
+    let nonce = Nonce::try_from(nonce).expect("12-byte nonce");
+    cipher.decrypt(&nonce, ct).map_err(|_| "The passphrase does not open the remote notes.".to_string())
 }
 
 /// The object name of a note, so the store never sees the note's path.

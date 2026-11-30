@@ -67,9 +67,11 @@ impl Colors {
     }
 }
 
-/// A drawn diagram: PNG bytes, and its size in points.
+/// A drawn diagram: straight-alpha RGBA pixels, their width and height, and its size in
+/// points. The pixels go to the image cache as they are, with no PNG to write and read back.
 pub struct Drawing {
-    pub png: Vec<u8>,
+    pub rgba: Vec<u8>,
+    pub px: [u32; 2],
     pub size: [f32; 2],
 }
 
@@ -111,8 +113,13 @@ fn rasterize(svg: &str, scale: f32) -> Result<Drawing, String> {
     let k = scale.max(1.0).min(MAX_SIDE / w.max(h));
     let mut pixels = tiny_skia::Pixmap::new((w * k).ceil() as u32, (h * k).ceil() as u32).ok_or("the diagram has no size")?;
     resvg::render(&tree, tiny_skia::Transform::from_scale(k, k), &mut pixels.as_mut());
-    let png = pixels.encode_png().map_err(|e| e.to_string())?;
-    Ok(Drawing { png, size: [w, h] })
+    let px = [pixels.width(), pixels.height()];
+    // tiny-skia keeps premultiplied alpha; the cache takes straight alpha.
+    let rgba = pixels.pixels().iter().flat_map(|p| {
+        let c = p.demultiply();
+        [c.red(), c.green(), c.blue(), c.alpha()]
+    }).collect();
+    Ok(Drawing { rgba, px, size: [w, h] })
 }
 
 /// Lays out and draws `source`. An error says what is wrong with it.
@@ -169,7 +176,7 @@ impl Diagrams {
         let done = std::mem::take(&mut *self.done.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
         for (key, result) in done {
             let diagram = match (result, cache) {
-                (Ok(d), Some(cache)) => Diagram::Ready(cache.load(d.png), d.size),
+                (Ok(d), Some(cache)) => Diagram::Ready(cache.rgba(d.px[0], d.px[1], d.rgba), d.size),
                 (Ok(_), None) => Diagram::Failed("no image cache".into()),
                 (Err(e), _) => Diagram::Failed(e),
             };
@@ -221,7 +228,9 @@ mod tests {
             let svg = to_svg(source, &colors()).unwrap_or_else(|e| panic!("{source}: {e}"));
             assert!(svg.contains("<text") && !svg.contains("<foreignObject"), "{source}: labels are SVG text");
             let d = draw(source, &colors(), 2.0).unwrap_or_else(|e| panic!("{source}: {e}"));
-            assert!(d.size[0] > 20.0 && d.size[1] > 20.0 && d.png.starts_with(b"\x89PNG"), "{source}");
+            assert!(d.size[0] > 20.0 && d.size[1] > 20.0, "{source}");
+            assert_eq!(d.rgba.len(), (d.px[0] * d.px[1] * 4) as usize, "{source}");
+            assert!(d.rgba.chunks(4).any(|p| p[3] > 0), "{source}: something is drawn");
         }
     }
 
@@ -239,9 +248,32 @@ mod tests {
         let other = std::env::temp_dir().join(format!("mark-mermaid-{}.svg", std::process::id()));
         std::fs::write(&other, r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="red"/></svg>"#).unwrap();
         let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><image href="{}" width="10" height="10"/></svg>"#, other.display());
-        let drawn = tiny_skia::Pixmap::decode_png(&rasterize(&svg, 1.0).unwrap().png).unwrap();
-        assert!(drawn.pixels().iter().all(|p| p.alpha() == 0), "the file stays unread");
+        let drawn = rasterize(&svg, 1.0).unwrap();
+        assert!(drawn.rgba.chunks(4).all(|p| p[3] == 0), "the file stays unread");
         let _ = std::fs::remove_file(other);
+    }
+
+    /// The PNG round trip that the RGBA hand-off replaces: `cargo test --release bench_ -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn bench_diagram_hand_off() {
+        let source = "flowchart TD\n".to_string() + &(0..40).map(|i| format!("  N{i}[Step {i}] --> N{}[Step {}]\n", i + 1, i + 1)).collect::<String>();
+        let svg = to_svg(&source, &colors()).unwrap();
+        let t = std::time::Instant::now();
+        let d = rasterize(&svg, 2.0).unwrap();
+        let rgba_ms = t.elapsed().as_secs_f64() * 1e3;
+        let pixmap = tiny_skia::Pixmap::from_vec(
+            d.rgba.clone(),
+            tiny_skia::IntSize::from_wh(d.px[0], d.px[1]).unwrap(),
+        )
+        .unwrap();
+        let t = std::time::Instant::now();
+        let png = pixmap.encode_png().unwrap();
+        let encode_ms = t.elapsed().as_secs_f64() * 1e3;
+        let t = std::time::Instant::now();
+        let _ = tiny_skia::Pixmap::decode_png(&png).unwrap();
+        let decode_ms = t.elapsed().as_secs_f64() * 1e3;
+        println!("diagram {}x{} px: raster+RGBA {rgba_ms:.1} ms; PNG encode {encode_ms:.1} ms + decode {decode_ms:.1} ms saved", d.px[0], d.px[1]);
     }
 
     #[test]

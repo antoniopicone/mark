@@ -8,7 +8,7 @@
 use std::io::{BufRead, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -43,10 +43,11 @@ fn visible(mcp: &Mcp, rel: &str) -> bool {
     !mcp.hidden.iter().any(|h| if h.is_empty() { d.is_empty() } else { d == h || d.starts_with(&format!("{h}/")) })
 }
 
-/// A safe note path inside the folder: relative, no `..`, ending in `.md`.
+/// A safe note path inside the folder: relative, no `..`, no hidden parts, no drive or stream
+/// on Windows, ending in `.md`.
 fn clean_path(p: &str) -> Result<String, String> {
     let p = p.trim().trim_start_matches("./").replace('\\', "/");
-    if p.is_empty() || p.starts_with('/') || p.split('/').any(|c| c == ".." || c.is_empty() || c.starts_with('.')) {
+    if !md::safe_rel(&p) {
         return Err(format!("Not a note path inside the folder: {p}"));
     }
     Ok(if p.to_lowercase().ends_with(".md") { p } else { format!("{p}.md") })
@@ -118,6 +119,10 @@ fn call(ctx: &Ctx, name: &str, a: &Value) -> Value {
                 Ok(p) => p,
                 Err(e) => return fail(e),
             };
+            // A hidden folder stays out of reach for writes too, not only for reads.
+            if !visible(&ctx.mcp, &p) {
+                return fail(format!("Not a note path inside the folder: {p}"));
+            }
             if ctx.root.join(&p).exists() {
                 return fail(format!("A note already exists at {p}"));
             }
@@ -139,8 +144,8 @@ fn call(ctx: &Ctx, name: &str, a: &Value) -> Value {
         "rename_note" => match get(arg(a, "path")) {
             Ok(p) => {
                 let name = md::clean_name(md::strip_md(arg(a, "new_name")));
-                if name.is_empty() {
-                    return fail("The new name is empty.");
+                if name.is_empty() || name.starts_with('.') || name.chars().any(char::is_control) {
+                    return fail("The new name is empty or not a note name.");
                 }
                 let np = md::join(md::dir(&p), &format!("{name}.md"));
                 if ctx.root.join(&np).exists() {
@@ -166,23 +171,21 @@ fn call(ctx: &Ctx, name: &str, a: &Value) -> Value {
             Err(e) => e,
         },
         "delete_note" => match get(arg(a, "path")) {
-            Ok(p) => {
-                let trash = ctx.root.join(".trash");
-                let dst = trash.join(p.replace('/', " - "));
-                std::fs::create_dir_all(&trash).and_then(|_| std::fs::rename(ctx.root.join(&p), dst)).map_or_else(|e| fail(e.to_string()), |_| text(format!("Moved {p} to the folder's .trash")))
-            }
+            // A note with the name of one already in the trash gets a number, as in the app.
+            Ok(p) => crate::vault::trash(&ctx.root, &p).map_or_else(|e| fail(e.to_string()), |_| text(format!("Moved {p} to the folder's .trash"))),
             Err(e) => e,
         },
         _ => fail("Unknown tool"),
     }
 }
 
+/// Writes a note atomically, as the app does. A folder on the way that is a link out of the
+/// notes folder stops the write, so a call cannot reach files elsewhere on the computer.
 fn write_file(root: &Path, rel: &str, t: &str) -> std::io::Result<()> {
-    let p = root.join(rel);
-    if let Some(d) = p.parent() {
-        std::fs::create_dir_all(d)?;
+    if !crate::vault::stays_inside(root, rel) {
+        return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, format!("{rel} leads out of the notes folder")));
     }
-    std::fs::write(p, t)
+    crate::vault::write_note(root, rel, t)
 }
 
 /// Answers one JSON-RPC message. Notifications get no answer.
@@ -264,30 +267,66 @@ pub struct HttpServer {
 impl Drop for HttpServer {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
+        // The server thread waits in `accept`. A connection wakes it, and it sees the flag.
+        let _ = TcpStream::connect_timeout(&(std::net::Ipv4Addr::LOCALHOST, self.port).into(), Duration::from_millis(200));
     }
+}
+
+/// Connections served at once. More wait in the system's queue until one ends.
+const MAX_CONNECTIONS: usize = 16;
+
+/// Whether an `Origin` or `Host` value names this computer: `127.0.0.1`, `localhost` or
+/// `[::1]`, with any port. `http://127.0.0.1.example.com` does not count.
+fn is_loopback(host_port: &str) -> bool {
+    let host = if let Some(rest) = host_port.strip_prefix('[') {
+        match rest.split_once(']') {
+            Some((h, tail)) if tail.is_empty() || tail.strip_prefix(':').is_some_and(|p| p.parse::<u16>().is_ok()) => return h == "::1",
+            _ => return false,
+        }
+    } else {
+        match host_port.split_once(':') {
+            Some((h, p)) if p.parse::<u16>().is_ok() => h,
+            Some(_) => return false,
+            None => host_port,
+        }
+    };
+    host == "127.0.0.1" || host.eq_ignore_ascii_case("localhost")
 }
 
 /// Serves `POST /mcp` on 127.0.0.1:`port` with the Streamable HTTP transport's JSON replies.
 pub fn serve_http(port: u16, cfg: HttpCfg) -> std::io::Result<HttpServer> {
     let listener = TcpListener::bind(("127.0.0.1", port))?;
     let port = listener.local_addr()?.port();
-    listener.set_nonblocking(true)?;
     let cfg = Arc::new(Mutex::new(cfg));
     let stop = Arc::new(AtomicBool::new(false));
     let (c2, s2) = (cfg.clone(), stop.clone());
+    let open = Arc::new(AtomicUsize::new(0));
+    // A blocking `accept`: the thread sleeps until a client connects, and answers at once.
     std::thread::Builder::new().name("mark-mcp-http".into()).spawn(move || {
-        while !s2.load(Ordering::SeqCst) {
-            match listener.accept() {
-                Ok((stream, _)) => {
-                    let c = c2.lock().map(|g| g.clone()).ok();
-                    if let Some(c) = c {
-                        std::thread::spawn(move || {
-                            let _ = http_conn(stream, &c);
-                        });
-                    }
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(150)),
-                Err(_) => std::thread::sleep(Duration::from_millis(150)),
+        for stream in listener.incoming() {
+            if s2.load(Ordering::SeqCst) {
+                break;
+            }
+            let Ok(stream) = stream else {
+                std::thread::sleep(Duration::from_millis(50));
+                continue;
+            };
+            if open.load(Ordering::SeqCst) >= MAX_CONNECTIONS {
+                // Too many at once: the client can try again.
+                let mut stream = stream;
+                let _ = respond(&mut stream, 503, "", "");
+                continue;
+            }
+            let Some(c) = c2.lock().map(|g| g.clone()).ok() else { continue };
+            open.fetch_add(1, Ordering::SeqCst);
+            let mine = open.clone();
+            let spawned = std::thread::Builder::new().name("mark-mcp-conn".into()).spawn(move || {
+                let _ = http_conn(stream, &c);
+                mine.fetch_sub(1, Ordering::SeqCst);
+            });
+            if spawned.is_err() {
+                // The closure never ran, so its count comes back here.
+                open.fetch_sub(1, Ordering::SeqCst);
             }
         }
     })?;
@@ -297,6 +336,7 @@ pub fn serve_http(port: u16, cfg: HttpCfg) -> std::io::Result<HttpServer> {
 fn http_conn(mut stream: TcpStream, cfg: &HttpCfg) -> std::io::Result<()> {
     stream.set_nonblocking(false)?;
     stream.set_read_timeout(Some(Duration::from_secs(10)))?;
+    stream.set_write_timeout(Some(Duration::from_secs(10)))?;
     let mut buf = Vec::new();
     let mut tmp = [0u8; 8192];
     let header_end = loop {
@@ -320,20 +360,24 @@ fn http_conn(mut stream: TcpStream, cfg: &HttpCfg) -> std::io::Result<()> {
     let mut len = 0usize;
     let mut auth = String::new();
     let mut origin = String::new();
+    let mut host = String::new();
     for l in lines {
         let Some((k, v)) = l.split_once(':') else { continue };
         match k.trim().to_ascii_lowercase().as_str() {
             "content-length" => len = v.trim().parse().unwrap_or(0),
             "authorization" => auth = v.trim().to_string(),
             "origin" => origin = v.trim().to_string(),
+            "host" => host = v.trim().to_string(),
             _ => {}
         }
     }
     if path.split('?').next() != Some("/mcp") {
         return respond(&mut stream, 404, "", "");
     }
-    // Browsers may only reach the server from a local page.
-    if !origin.is_empty() && !(origin.starts_with("http://127.0.0.1") || origin.starts_with("http://localhost")) {
+    // Browsers may only reach the server from a local page, and a page that a DNS name
+    // rebound to 127.0.0.1 still sends its own name as the Host.
+    let local_origin = origin.is_empty() || origin.strip_prefix("http://").is_some_and(is_loopback);
+    if !local_origin || (!host.is_empty() && !is_loopback(&host)) {
         return respond(&mut stream, 403, "", "");
     }
     let token = auth.strip_prefix("Bearer ").unwrap_or("");
@@ -382,6 +426,7 @@ fn respond(s: &mut TcpStream, code: u16, ctype: &str, body: &str) -> std::io::Re
         404 => "Not Found",
         405 => "Method Not Allowed",
         413 => "Payload Too Large",
+        503 => "Service Unavailable",
         _ => "Error",
     };
     let mut h = format!("HTTP/1.1 {code} {reason}\r\nContent-Length: {}\r\nConnection: close\r\n", body.len());
@@ -429,6 +474,53 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    fn call_tool(c: &Ctx, name: &str, args: Value) -> Value {
+        handle(c, &json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":args}})).unwrap()["result"].clone()
+    }
+
+    /// Paths that leave the folder, hidden folders, links out of the folder and the trash.
+    #[test]
+    fn writes_stay_inside_the_folder() {
+        let dir = std::env::temp_dir().join(format!("mark-mcp-safe-{}", std::process::id()));
+        let outside = std::env::temp_dir().join(format!("mark-mcp-outside-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&outside);
+        std::fs::create_dir_all(dir.join("Private")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        let mut c = ctx(&dir);
+        c.mcp.tools.insert("delete_note".into(), true);
+        c.mcp.hidden = vec!["Private".into()];
+        for bad in ["../x", "/etc/x", "a/../../x", ".git/x", "a//b", "a/\u{0}b"] {
+            assert_eq!(call_tool(&c, "create_note", json!({"path": bad}))["isError"], true, "{bad}");
+        }
+        assert_eq!(call_tool(&c, "create_note", json!({"path": "Private/Spy"}))["isError"], true, "a hidden folder takes no notes");
+        assert!(!dir.join("Private/Spy.md").exists());
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&outside, dir.join("Out")).unwrap();
+            assert_eq!(call_tool(&c, "create_note", json!({"path": "Out/Evil"}))["isError"], true, "a link out of the folder is no way out");
+            assert!(!outside.join("Evil.md").exists());
+        }
+        // Two notes with one trash name: the second does not overwrite the first.
+        for _ in 0..2 {
+            assert!(call_tool(&c, "create_note", json!({"path": "Gone", "content": "x"})).get("isError").is_none());
+            assert!(call_tool(&c, "delete_note", json!({"path": "Gone.md"})).get("isError").is_none());
+        }
+        assert!(dir.join(".trash/Gone.md").is_file() && dir.join(".trash/Gone 2.md").is_file());
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn only_this_computer_counts_as_local() {
+        for ok in ["127.0.0.1", "127.0.0.1:3917", "localhost", "LOCALHOST:80", "[::1]", "[::1]:3917"] {
+            assert!(is_loopback(ok), "{ok}");
+        }
+        for bad in ["127.0.0.1.evil.com", "localhost.evil.com", "localhost:80@evil.com", "evil.com", "[::1].evil", "127.0.0.1:x", ""] {
+            assert!(!is_loopback(bad), "{bad}");
+        }
+    }
+
     #[test]
     fn http_needs_the_token_and_answers_json_rpc() {
         let dir = std::env::temp_dir().join(format!("mark-mcp-http-{}", std::process::id()));
@@ -440,12 +532,18 @@ mod tests {
         let post = |auth: &str| {
             let body = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#;
             let mut s = TcpStream::connect(("127.0.0.1", srv.port)).unwrap();
-            write!(s, "POST /mcp HTTP/1.1\r\nHost: x\r\nAuthorization: {auth}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+            write!(s, "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: {auth}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
             let mut out = String::new();
             s.read_to_string(&mut out).unwrap();
             out
         };
         assert!(post("Bearer nope").starts_with("HTTP/1.1 401"));
+        // A page whose name only starts like this computer's is refused before the token.
+        let mut s = TcpStream::connect(("127.0.0.1", srv.port)).unwrap();
+        write!(s, "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: http://127.0.0.1.evil.com\r\nAuthorization: Bearer {token}\r\nContent-Length: 0\r\n\r\n").unwrap();
+        let mut out = String::new();
+        s.read_to_string(&mut out).unwrap();
+        assert!(out.starts_with("HTTP/1.1 403"), "{out}");
         let ok = post(&format!("Bearer {token}"));
         assert!(ok.starts_with("HTTP/1.1 200"), "{ok}");
         assert!(ok.contains("read_note"));
