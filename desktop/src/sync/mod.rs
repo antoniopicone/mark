@@ -1,7 +1,7 @@
 //! Sync: keeps a notes folder the same on every device through an object store.
 //!
-//! The remote folder holds `.quire/format.json` (plain: whether the notes are encrypted, and the
-//! key's salt), a manifest (`.quire/manifest.json`, or `.quire/manifest.bin` when encrypted)
+//! The remote folder holds `.mark/format.json` (plain: whether the notes are encrypted, and the
+//! key's salt), a manifest (`.mark/manifest.json`, or `.mark/manifest.bin` when encrypted)
 //! that maps each note's path to the hash of its text and its object, and one object per note.
 //! A sync compares, for each note, the local hash, the remote hash and the hash both had at the
 //! last sync on this device. The side that changed wins. When both changed, the note keeps the
@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use crate::md;
 use store::Store;
 
-const FORMAT: &str = ".quire/format.json";
+const FORMAT: &str = ".mark/format.json";
 
 /// What sync needs from the settings.
 #[derive(Clone, Debug)]
@@ -98,7 +98,7 @@ struct Format {
     iterations: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     salt: Option<String>,
-    /// `quire` sealed with the key, to tell a wrong passphrase at once.
+    /// `mark` sealed with the key, to tell a wrong passphrase at once.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     check: Option<String>,
 }
@@ -110,7 +110,7 @@ struct Manifest {
     /// Every folder, empty ones included. Folders that hold notes are here too.
     #[serde(default)]
     folders: BTreeSet<String>,
-    /// The pinned notes. None in a manifest from a Quire version without pins.
+    /// The pinned notes. None in a manifest from a Mark version without pins.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pins: Option<BTreeSet<String>>,
 }
@@ -230,7 +230,7 @@ fn open_format(store: &dyn Store, r: &Remote, create: bool) -> Result<Option<cry
             f.kdf = Some("pbkdf2-sha256".into());
             f.iterations = Some(crypto::ITERATIONS);
             f.salt = Some(b64().encode(&salt));
-            f.check = Some(b64().encode(crypto::seal(&k, b"quire")));
+            f.check = Some(b64().encode(crypto::seal(&k, b"mark")));
             Some(k)
         } else {
             None
@@ -238,7 +238,7 @@ fn open_format(store: &dyn Store, r: &Remote, create: bool) -> Result<Option<cry
         store.put(FORMAT, serde_json::to_vec_pretty(&f).unwrap_or_default().as_slice())?;
         return Ok(keys);
     };
-    let f: Format = serde_json::from_slice(&bytes).map_err(|_| "The remote folder has a format file Quire cannot read.".to_string())?;
+    let f: Format = serde_json::from_slice(&bytes).map_err(|_| "The remote folder has a format file Mark cannot read.".to_string())?;
     match (f.encrypted, r.encrypt) {
         (true, false) => return Err("The remote notes are encrypted. Turn on Encrypt before upload and enter the passphrase.".into()),
         (false, true) => return Err("The remote notes are not encrypted. Turn off Encrypt before upload, or use a new remote folder.".into()),
@@ -249,13 +249,13 @@ fn open_format(store: &dyn Store, r: &Remote, create: bool) -> Result<Option<cry
     let k = crypto::derive(&r.pass, &salt, f.iterations.unwrap_or(crypto::ITERATIONS));
     let check = f.check.as_deref().and_then(|s| b64().decode(s).ok()).ok_or("The remote format has no check value.")?;
     match crypto::open(&k, &check) {
-        Ok(v) if v == b"quire" => Ok(Some(k)),
+        Ok(v) if v == b"mark" => Ok(Some(k)),
         _ => Err("The passphrase does not match the one these notes were encrypted with.".into()),
     }
 }
 
 fn manifest_key(keys: &Option<crypto::Keys>) -> &'static str {
-    if keys.is_some() { ".quire/manifest.bin" } else { ".quire/manifest.json" }
+    if keys.is_some() { ".mark/manifest.bin" } else { ".mark/manifest.json" }
 }
 
 fn read_manifest(store: &dyn Store, keys: &Option<crypto::Keys>) -> Result<Manifest, String> {

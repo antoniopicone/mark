@@ -1,5 +1,4 @@
 //! Encryption before upload: AES-256-GCM, with keys from the passphrase by PBKDF2-HMAC-SHA256.
-//! Both are in the Android platform too, so the phone app reads the same files.
 
 use aes_gcm::aead::{Aead, KeyInit};
 use aes_gcm::{Aes256Gcm, Nonce};
@@ -7,7 +6,7 @@ use aes_gcm::{Aes256Gcm, Nonce};
 use super::sign::{hex, hmac};
 
 pub const ITERATIONS: u32 = 600_000;
-const MAGIC: &[u8] = b"QUIRE1";
+const MAGIC: &[u8] = b"MARK1";
 
 #[derive(Clone)]
 pub struct Keys {
@@ -32,7 +31,7 @@ pub fn random(n: usize) -> Vec<u8> {
     b
 }
 
-/// `QUIRE1`, a 12-byte nonce, then the ciphertext with its tag.
+/// `MARK1`, a 12-byte nonce, then the ciphertext with its tag.
 pub fn seal(k: &Keys, plain: &[u8]) -> Vec<u8> {
     let cipher = Aes256Gcm::new_from_slice(&k.enc).expect("32-byte key");
     let nonce = random(12);
@@ -46,7 +45,7 @@ pub fn seal(k: &Keys, plain: &[u8]) -> Vec<u8> {
 
 pub fn open(k: &Keys, data: &[u8]) -> Result<Vec<u8>, String> {
     if data.len() < MAGIC.len() + 12 + 16 || &data[..MAGIC.len()] != MAGIC {
-        return Err("A remote file is not in Quire's encrypted format.".into());
+        return Err("A remote file is not in Mark's encrypted format.".into());
     }
     let cipher = Aes256Gcm::new_from_slice(&k.enc).expect("32-byte key");
     let (nonce, ct) = data[MAGIC.len()..].split_at(12);
@@ -90,7 +89,7 @@ mod vectors {
         println!("name_key_hex={}", hex(&k.names));
         println!("object_name(Drafts/Plan.md)={}", object_name(&k, "Drafts/Plan.md"));
         println!("sealed(# Blåbær)_b64={}", b.encode(seal(&k, "# Blåbær".as_bytes())));
-        println!("check_b64={}", b.encode(seal(&k, b"quire")));
+        println!("check_b64={}", b.encode(seal(&k, b"mark")));
         println!("sha256(# Plan)={}", super::super::sign::sha256_hex(b"# Plan"));
     }
 }

@@ -9,6 +9,7 @@ pub enum Fmt {
     Italic,
     Strike,
     Code,
+    Math,
     Link,
     Wiki,
     Heading,
@@ -35,6 +36,8 @@ pub fn apply(text: &str, a: usize, b: usize, f: Fmt) -> Edit {
         Fmt::Strike => wrap(text, s, e, "~~"),
         Fmt::Code if text[s..e].contains('\n') => fence(text, s, e),
         Fmt::Code => wrap(text, s, e, "`"),
+        Fmt::Math if text[s..e].contains('\n') => math_block(text, s, e),
+        Fmt::Math => wrap(text, s, e, "$"),
         Fmt::Link => link(text, s, e),
         Fmt::Wiki => wiki(text, s, e),
         Fmt::Heading | Fmt::Bullet | Fmt::Number | Fmt::Task | Fmt::Quote => lines(text, s, e, f),
@@ -74,6 +77,14 @@ fn fence(text: &str, s: usize, e: usize) -> Edit {
     let body = text[s..e].trim_end_matches('\n');
     let insert = format!("{lead}```\n{body}\n```");
     let start_body = s + lead.len() + 4;
+    Edit { start: s, end: e, sel: (start_body, start_body + body.len()), insert }
+}
+
+fn math_block(text: &str, s: usize, e: usize) -> Edit {
+    let lead = if s > 0 && text.as_bytes()[s - 1] != b'\n' { "\n" } else { "" };
+    let body = text[s..e].trim_end_matches('\n');
+    let insert = format!("{lead}$$\n{body}\n$$");
+    let start_body = s + lead.len() + 3;
     Edit { start: s, end: e, sel: (start_body, start_body + body.len()), insert }
 }
 
@@ -208,6 +219,9 @@ mod tests {
         assert_eq!(run("|x|", Fmt::Strike), "~~|x|~~");
         assert_eq!(run("run |ls| now", Fmt::Code), "run `|ls|` now");
         assert_eq!(run("Text\n|a\nb|", Fmt::Code), "Text\n```\n|a\nb|\n```");
+        assert_eq!(run("formula |x^2| here", Fmt::Math), "formula $|x^2|$ here");
+        assert_eq!(run("formula $|x^2|$ here", Fmt::Math), "formula |x^2| here");
+        assert_eq!(run("Text\n|a\nb|", Fmt::Math), "Text\n$$\n|a\nb|\n$$");
     }
 
     #[test]

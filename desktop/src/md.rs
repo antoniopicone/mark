@@ -69,6 +69,7 @@ pub fn pretty(t: &str) -> String {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tok {
     Code,
+    Math,
     Wiki,
     Bold,
     Italic,
@@ -116,6 +117,34 @@ fn token_at(s: &str, i: usize) -> Option<(Tok, usize)> {
         let j = scan(b, i + 1, |x| x != b'`' && x != b'\n');
         if j > i + 1 && at(j) == Some(b'`') {
             return Some((Tok::Code, j + 1));
+        }
+    }
+    // $$math$$ or $math$
+    if c == b'$' && !escaped(b, i) {
+        if at(i + 1) == Some(b'$') {
+            let mut j = i + 2;
+            while j + 1 < b.len() && b[j] != b'\n' && b[j] != b'`' {
+                if b[j] == b'$' && b[j + 1] == b'$' && !escaped(b, j) {
+                    if j > i + 2 {
+                        return Some((Tok::Math, j + 2));
+                    }
+                    break;
+                }
+                j += 1;
+            }
+        } else if s[i + 1..].chars().next().is_some_and(|ch| ch != '$' && ch != '\n' && ch != '`' && !ch.is_whitespace()) {
+            let mut j = i + 1;
+            while j < b.len() && b[j] != b'\n' && b[j] != b'`' {
+                if b[j] == b'$' && !escaped(b, j) {
+                    let prev_ws = s[..j].chars().next_back().is_some_and(char::is_whitespace);
+                    let next_digit = at(j + 1).is_some_and(|x| x.is_ascii_digit());
+                    if !prev_ws && !next_digit && j > i + 1 {
+                        return Some((Tok::Math, j + 1));
+                    }
+                    break;
+                }
+                j += 1;
+            }
         }
     }
     // [[wiki]]
@@ -396,6 +425,32 @@ pub fn is_fence(ln: &str) -> bool {
     t.starts_with("```") || t.starts_with("~~~")
 }
 
+/// A line that opens or closes a multi-line display math block (`$$`).
+pub fn is_math_fence(ln: &str) -> bool {
+    ln.trim() == "$$"
+}
+
+/// A single-line display math block (`$$...$$`), returning its inner LaTeX.
+pub fn single_line_math_block(ln: &str) -> Option<&str> {
+    let t = ln.trim();
+    let inner = t.strip_prefix("$$")?.strip_suffix("$$")?;
+    if inner.trim().is_empty() || inner.contains("$$") {
+        return None;
+    }
+    Some(inner.trim())
+}
+
+/// Strips `$...$` or `$$...$$` delimiters from a `Tok::Math` slice.
+pub fn strip_math_delims(tok: &str) -> &str {
+    if let Some(inner) = tok.strip_prefix("$$").and_then(|s| s.strip_suffix("$$")) {
+        inner
+    } else if let Some(inner) = tok.strip_prefix('$').and_then(|s| s.strip_suffix('$')) {
+        inner
+    } else {
+        tok
+    }
+}
+
 // ---------- Tables (GitHub Flavored Markdown) ----------
 
 /// The alignment of a table column, from the colons in its delimiter cell.
@@ -500,11 +555,14 @@ pub fn table_lines(text: &str) -> Vec<Option<TableLine>> {
     let lines: Vec<&str> = text.split('\n').collect();
     let mut out = vec![None; lines.len()];
     let mut fence = false;
+    let mut math = false;
     let mut i = 0;
     while i < lines.len() {
         if lines[i].trim_start().starts_with("```") {
             fence = !fence;
-        } else if !fence && table_at(&lines, i).is_some() {
+        } else if !fence && is_math_fence(lines[i]) {
+            math = !math;
+        } else if !fence && !math && single_line_math_block(lines[i]).is_none() && table_at(&lines, i).is_some() {
             out[i] = Some(TableLine::Head);
             out[i + 1] = Some(TableLine::Delim);
             i += 2;
@@ -538,12 +596,20 @@ pub struct Heading {
 pub fn headings(text: &str) -> Vec<Heading> {
     let mut out = Vec::new();
     let mut fence = false;
+    let mut math = false;
     for (i, ln) in text.split('\n').enumerate() {
         if ln.trim_start().starts_with("```") {
             fence = !fence;
             continue;
         }
         if fence {
+            continue;
+        }
+        if is_math_fence(ln) {
+            math = !math;
+            continue;
+        }
+        if math || single_line_math_block(ln).is_some() {
             continue;
         }
         if let Some((h, start)) = heading_line(ln) {
@@ -561,7 +627,7 @@ pub fn headings(text: &str) -> Vec<Heading> {
 }
 
 fn strip_code(t: &str) -> String {
-    // Remove fenced blocks, then inline code spans.
+    // Remove fenced code and display math blocks, then inline code spans.
     let mut out = String::with_capacity(t.len());
     let mut rest = t;
     while let Some(a) = rest.find("```") {
@@ -575,6 +641,20 @@ fn strip_code(t: &str) -> String {
         }
     }
     out.push_str(rest);
+    let mut no_math = String::with_capacity(out.len());
+    let mut rest = out.as_str();
+    while let Some(a) = rest.find("$$") {
+        no_math.push_str(&rest[..a]);
+        match rest[a + 2..].find("$$") {
+            Some(b) => rest = &rest[a + 2 + b + 2..],
+            None => {
+                rest = &rest[a..];
+                break;
+            }
+        }
+    }
+    no_math.push_str(rest);
+    let out = no_math;
     let mut res = String::with_capacity(out.len());
     for line in out.split_inclusive('\n') {
         let mut l = line;
@@ -918,6 +998,8 @@ pub enum Block {
     /// A line of nothing but images.
     Image { line: usize, images: Vec<Img> },
     Pre { line: usize, text: String },
+    /// A display LaTeX math block (`$$...$$`).
+    Math { line: usize, text: String },
     Heading { line: usize, level: usize, index: usize, text: String },
     Rule,
     Quote { line: usize, text: String },
@@ -934,7 +1016,7 @@ fn is_list(l: &str) -> bool {
 
 fn is_block_start(l: &str) -> bool {
     let t = l.trim_start();
-    t.starts_with("```") || heading_line(l).is_some() || t.starts_with('>') || is_list(l) || is_hr(l) || image_line(l).is_some()
+    t.starts_with("```") || is_math_fence(l) || single_line_math_block(l).is_some() || heading_line(l).is_some() || t.starts_with('>') || is_list(l) || is_hr(l) || image_line(l).is_some()
 }
 
 /// The file types the preview shows as images, and that sync carries next to the notes.
@@ -1117,6 +1199,22 @@ pub fn blocks(text: &str) -> Vec<Block> {
             }
             i += 1;
             out.push(Block::Pre { line: start, text: buf.join("\n") });
+            continue;
+        }
+        if let Some(inner) = single_line_math_block(ln) {
+            out.push(Block::Math { line: start, text: inner.to_string() });
+            i += 1;
+            continue;
+        }
+        if is_math_fence(ln) {
+            let mut buf = Vec::new();
+            i += 1;
+            while i < lines.len() && !is_math_fence(lines[i]) {
+                buf.push(lines[i]);
+                i += 1;
+            }
+            i += 1;
+            out.push(Block::Math { line: start, text: buf.join("\n") });
             continue;
         }
         if let Some((h, s)) = heading_line(ln) {
@@ -1412,5 +1510,26 @@ mod table_tests {
         assert_eq!(table_delim("|:--|--:|:-:|---|"), Some(vec![Align::Left, Align::Right, Align::Center, Align::Left]));
         assert_eq!(table_delim("| -x- |"), None);
         assert_eq!(table_delim("---"), None);
+    }
+}
+
+#[cfg(test)]
+mod math_tests {
+    use super::*;
+
+    #[test]
+    fn inline_and_block_math_parse() {
+        let t = "Formula $x_1 + x_2 = y$ and price $5 to $10 and `$not$`";
+        let toks: Vec<(Tok, &str)> = inline_tokens(t).into_iter().map(|(k, r)| (k, &t[r])).collect();
+        assert_eq!(toks, vec![(Tok::Math, "$x_1 + x_2 = y$"), (Tok::Code, "`$not$`")]);
+
+        let b = blocks("Intro\n$$\nE = mc^2\n$$\nAfter\n$$a^2 + b^2 = c^2$$");
+        match &b[..] {
+            [Block::Para { .. }, Block::Math { line: 1, text: m1 }, Block::Para { .. }, Block::Math { line: 5, text: m2 }] => {
+                assert_eq!(m1, "E = mc^2");
+                assert_eq!(m2, "a^2 + b^2 = c^2");
+            }
+            other => panic!("{other:?}"),
+        }
     }
 }

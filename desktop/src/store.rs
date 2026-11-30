@@ -1,4 +1,4 @@
-//! What Quire keeps between runs: settings, known folders and each folder's open tabs.
+//! What Mark keeps between runs: settings, known folders and each folder's open tabs.
 //! It lives in the user's config folder as `state.json`, never inside a notes folder.
 
 use std::collections::BTreeMap;
@@ -13,6 +13,8 @@ fn yes() -> bool {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Settings {
+    /// Interface language: `"auto"` (OS locale), `"en"`, or `"it"`.
+    pub language: String,
     /// light, dark or system.
     pub theme: String,
     /// The theme for light mode. None picks Paper, or Omarchy's theme under "Match system".
@@ -42,6 +44,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Settings {
+            language: "auto".into(),
             theme: "light".into(),
             light_theme: None,
             dark_theme: None,
@@ -78,7 +81,7 @@ pub struct Sync {
     /// When the last sync finished, in milliseconds since 1970.
     pub last_sync: Option<i64>,
     /// The remote folder of each notes folder, by its path. A notes folder without one uses
-    /// `quire/<folder name>/`, so two notes folders never share a remote folder by accident.
+    /// `mark/<folder name>/`, so two notes folders never share a remote folder by accident.
     pub folders: BTreeMap<String, String>,
 }
 
@@ -181,7 +184,7 @@ pub struct Session {
 #[serde(default)]
 pub struct Persist {
     pub vaults: Vec<VaultRef>,
-    /// The folder open when Quire quit. None opens the welcome screen.
+    /// The folder open when Mark quit. None opens the welcome screen.
     pub last: Option<PathBuf>,
     pub sessions: BTreeMap<String, Session>,
     pub mode: String,
@@ -194,6 +197,9 @@ pub struct Persist {
     pub seeded: bool,
     /// The version that installed an update and restarted. The new version reads it once.
     pub updated_from: Option<String>,
+    /// Folders Mark first opened only to show a file in them. They do not sync until the
+    /// person turns sync on for them.
+    pub sync_held: std::collections::BTreeSet<PathBuf>,
 }
 
 impl Default for Persist {
@@ -208,16 +214,17 @@ impl Default for Persist {
             settings: Settings::default(),
             seeded: false,
             updated_from: None,
+            sync_held: Default::default(),
         }
     }
 }
 
 pub fn dirs() -> Option<rune::dirs::AppDirs> {
-    rune::dirs::AppDirs::new("quire")
+    rune::dirs::AppDirs::new("mark")
 }
 
 fn state_path() -> Option<PathBuf> {
-    if let Ok(p) = std::env::var("QUIRE_STATE") {
+    if let Ok(p) = std::env::var("MARK_STATE") {
         return Some(PathBuf::from(p));
     }
     dirs().map(|d| d.config().join("state.json"))

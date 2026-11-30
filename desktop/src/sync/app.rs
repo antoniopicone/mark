@@ -18,7 +18,7 @@ impl<T: Send + 'static> Job<T> {
     pub(crate) fn spawn(waker: Option<rune::Waker>, f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Job<T> {
         let slot: Arc<Mutex<Option<Result<T, String>>>> = Arc::default();
         let s2 = slot.clone();
-        let _ = std::thread::Builder::new().name("quire-sync".into()).spawn(move || {
+        let _ = std::thread::Builder::new().name("mark-sync".into()).spawn(move || {
             let r = f();
             if let Ok(mut g) = s2.lock() {
                 *g = Some(r);
@@ -64,17 +64,9 @@ impl SyncState {
     }
 }
 
-pub fn ago(ms: i64) -> String {
+pub fn ago_lang(ms: i64, lang: crate::i18n::Lang) -> String {
     let d = (super::sign::now_secs() * 1000 - ms).max(0) as f64 / 1000.0;
-    if d < 45.0 {
-        "just now".into()
-    } else if d < 3600.0 {
-        format!("{}m ago", (d / 60.0).round() as i64)
-    } else if d < 86_400.0 {
-        format!("{}h ago", (d / 3600.0).round() as i64)
-    } else {
-        format!("{}d ago", (d / 86_400.0).round() as i64)
-    }
+    lang.ago(d)
 }
 
 impl App {
@@ -91,15 +83,30 @@ impl App {
 
     /// The remote folder of the open notes folder, as the settings show it.
     pub fn remote_folder(&self) -> String {
-        let Some(v) = &self.vault else { return "quire/notes/".into() };
+        let Some(v) = &self.vault else { return "mark/notes/".into() };
         let key = v.path.to_string_lossy().into_owned();
-        self.settings().sync.folders.get(&key).filter(|p| !p.trim().is_empty()).cloned().unwrap_or_else(|| format!("quire/{}/", v.name))
+        self.settings().sync.folders.get(&key).filter(|p| !p.trim().is_empty()).cloned().unwrap_or_else(|| format!("mark/{}/", v.name))
     }
 
-    /// Sync is set up and its test passed.
+    /// Sync is set up, its test passed, and the open folder may sync.
     pub fn sync_ready(&self) -> bool {
         let sy = &self.settings().sync;
-        sy.provider != "none" && sy.connected && self.vault.is_some()
+        sy.provider != "none" && sy.connected && self.vault.is_some() && !self.sync_held()
+    }
+
+    /// The open folder came in with a file opened from outside, and sync is off for it.
+    pub fn sync_held(&self) -> bool {
+        self.vault.as_ref().is_some_and(|v| self.persist.sync_held.contains(&v.path))
+    }
+
+    /// Turns sync on for the open folder.
+    pub fn allow_sync(&mut self) {
+        let Some(path) = self.vault.as_ref().map(|v| v.path.clone()) else { return };
+        // The same folder can be held under another path, such as through a link.
+        let real = path.canonicalize().ok();
+        self.persist.sync_held.retain(|p| *p != path && (real.is_none() || p.canonicalize().ok() != real));
+        self.persist_later();
+        self.sync_auto(0.2);
     }
 
     /// The settings changed, so the connection must be tested again.
@@ -132,13 +139,19 @@ impl App {
     }
 
     pub fn sync_now(&mut self) {
+        if self.sync_held() {
+            return;
+        }
         self.sync.manual = true;
-        self.sync_status = SyncStatus::Testing { msg: "Syncing…".into() };
+        self.sync_status = SyncStatus::Testing { msg: self.lang().pick("Syncing…", "Sincronizzazione…").into() };
         self.start_sync();
     }
 
     fn start_sync(&mut self) {
         self.sync.at = None;
+        if self.sync_held() {
+            return;
+        }
         self.sync.last_try = Some(self.now.get());
         if self.sync.job.is_some() {
             self.sync.again = true;
@@ -171,7 +184,7 @@ impl App {
         let Some(r) = self.remote() else { return };
         let notes = self.files().len();
         let before = self.settings().sync.last_sync.is_some();
-        self.sync_status = SyncStatus::Testing { msg: "Connecting…".into() };
+        self.sync_status = SyncStatus::Testing { msg: self.lang().pick("Connecting…", "Connessione…").into() };
         self.sync.test = Some(Job::spawn(self.waker.clone(), move || super::test(&r, notes, before)));
     }
 
@@ -206,7 +219,12 @@ impl App {
                     self.persist.settings.sync.last_sync = Some(super::sign::now_secs() * 1000);
                     self.persist_later();
                     if self.sync.manual {
-                        self.sync_status = SyncStatus::Ok { msg: format!("Synced {n} {} with {place}.", if n == 1 { "note" } else { "notes" }) };
+                        let lang = self.lang();
+                        let msg = match lang {
+                            crate::i18n::Lang::En => format!("Synced {} with {place}.", lang.notes_count(n)),
+                            crate::i18n::Lang::It => format!("Sincronizzate {} con {place}.", lang.notes_count(n)),
+                        };
+                        self.sync_status = SyncStatus::Ok { msg };
                     }
                 }
                 Err(msg) => {
@@ -381,11 +399,17 @@ impl App {
             self.writer.send(Op::SaveSyncBase { path, bytes, failures_before });
         }
         if !conflicts.is_empty() {
-            self.notice = Some(format!(
-                "{} changed on two devices. Quire kept both versions: {}.",
-                if conflicts.len() == 1 { "A note" } else { "Some notes" },
-                conflicts.join(", ")
-            ));
+            let joined = conflicts.join(", ");
+            self.notice = Some(match self.lang() {
+                crate::i18n::Lang::En => format!(
+                    "{} changed on two devices. Mark kept both versions: {joined}.",
+                    if conflicts.len() == 1 { "A note" } else { "Some notes" },
+                ),
+                crate::i18n::Lang::It => format!(
+                    "{} su due dispositivi. Mark ha conservato entrambe le versioni: {joined}.",
+                    if conflicts.len() == 1 { "Una nota è stata modificata" } else { "Alcune note sono state modificate" },
+                ),
+            });
             // The copies go up on the next sync.
             self.sync_auto(1.0);
         }
@@ -400,13 +424,24 @@ impl App {
         if sy.provider == "none" || !sy.connected {
             return None;
         }
+        let lang = self.lang();
+        if self.sync_held() {
+            return Some((lang.pick("sync off for this folder", "sincronizzazione disattivata qui").into(), false, false));
+        }
         if self.sync.busy() {
-            return Some(("syncing…".into(), true, false));
+            return Some((lang.pick("syncing…", "sincronizzazione…").into(), true, false));
         }
         if let Some(e) = &self.sync.error {
             let _ = e;
-            return Some(("sync failed".into(), false, true));
+            return Some((lang.pick("sync failed", "errore sincronizzazione").into(), false, true));
         }
-        Some((sy.last_sync.map_or_else(|| "not synced yet".to_string(), |t| format!("synced {}", ago(t))), false, false))
+        let lbl = match sy.last_sync {
+            None => lang.pick("not synced yet", "non ancora sincronizzato").to_string(),
+            Some(t) => match lang {
+                crate::i18n::Lang::En => format!("synced {}", ago_lang(t, lang)),
+                crate::i18n::Lang::It => format!("sincronizzato {}", ago_lang(t, lang)),
+            },
+        };
+        Some((lbl, false, false))
     }
 }

@@ -3,9 +3,9 @@
 //! file holds a header line, a sentence for other apps, and the sealed text in base64:
 //!
 //! ```text
-//! %QUIRE-LOCKED-NOTE v1 pbkdf2-sha256 600000 <salt, base64>
+//! %MARK-LOCKED-NOTE v1 pbkdf2-sha256 600000 <salt, base64>
 //!
-//! This note is locked with a password. Open it in Quire to read it.
+//! This note is locked with a password. Open it in Mark to read it.
 //!
 //! <the sealed text, base64, 76 characters a line>
 //! ```
@@ -17,8 +17,8 @@ use base64::Engine;
 
 use crate::sync::crypto::{self, Keys};
 
-pub const MAGIC: &str = "%QUIRE-LOCKED-NOTE";
-const NOTICE: &str = "This note is locked with a password. Open it in Quire to read it.";
+pub const MAGIC: &str = "%MARK-LOCKED-NOTE";
+const NOTICE: &str = "This note is locked with a password. Open it in Mark to read it.";
 /// A password shorter than this is refused.
 pub const MIN_PASSWORD: usize = 8;
 
@@ -80,7 +80,7 @@ fn parts(text: &str) -> Result<(Vec<u8>, u32, Vec<u8>), String> {
             let sealed = b64().decode(body).map_err(|_| bad())?;
             Ok((salt, iterations, sealed))
         }
-        [m, version, ..] if *m == MAGIC => Err(format!("This note is locked with a newer format ({version}). Update Quire to open it.")),
+        [m, version, ..] if *m == MAGIC => Err(format!("This note is locked with a newer format ({version}). Update Mark to open it.")),
         _ => Err(bad()),
     }
 }

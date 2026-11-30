@@ -1,5 +1,5 @@
 //! Pasted HTML to Markdown. A copy from a web page, a document or a mail app carries HTML next
-//! to its plain text. Quire turns that HTML into Markdown, so headings, lists, links and
+//! to its plain text. Mark turns that HTML into Markdown, so headings, lists, links and
 //! emphasis stay. HTML with no formatting, such as a copy from a code editor that only colours
 //! its text, stays plain text.
 
@@ -714,10 +714,22 @@ mod tests {
         }
     }
 
-    /// Converts the site's own page, a real document, without a panic.
+    /// Converts a full HTML page without a panic.
     #[test]
     fn real_page() {
-        let html = include_str!("../../site/index.html");
+        let html = r#"<!doctype html>
+<html>
+<head><title>Mark</title><style>body { color: #222; }</style><script>console.log("x");</script></head>
+<body>
+  <main>
+    <h1>Mark</h1>
+    <p>A plain editor for <strong>Markdown</strong> files with <a href="https://example.com">links</a> and <em>emphasis</em>.</p>
+    <ul><li>First item</li><li>Second item</li></ul>
+    <pre><code>let x = 1;</code></pre>
+    <table><tr><th>Name</th><th>Value</th></tr><tr><td>A</td><td>1</td></tr></table>
+  </main>
+</body>
+</html>"#;
         let md = convert(html);
         assert!(md.contains("# "), "{}", &md[..md.len().min(400)]);
         assert!(has_formatting(html));

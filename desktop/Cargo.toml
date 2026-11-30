@@ -1,16 +1,17 @@
 [package]
-name = "quire"
+name = "mark"
 version = "0.5.9"
 edition = "2024"
 license = "MIT"
 description = "A plain editor for folders of Markdown files."
 
 [[bin]]
-name = "quire"
+name = "mark"
 path = "src/main.rs"
 
 [dependencies]
-rune = { git = "https://github.com/anomalyco/rune", rev = "bf3f9d4a0459af5071cd352df816b610dda7f3a6", default-features = false, features = ["accessibility", "dbus", "svg", "native-file-dialog"] }
+# Rune at bf3f9d4, plus the bounce at the ends of a trackpad scroll (vendor/rune/MARK.md).
+rune = { path = "vendor/rune", default-features = false, features = ["accessibility", "dbus", "svg", "native-file-dialog"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Sync: HTTPS requests, request signing, and encryption before upload.
@@ -26,6 +27,8 @@ getrandom = "0.2"
 # The dictation button sends AppKit's `startDictation:`. Rune links the same objc2.
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.5.2"
+# Files opened from Finder or the Dock arrive through the vendored winit (`open.rs`).
+winit = { version = "0.30", default-features = false }
 
 [build-dependencies]
 embed-resource = "3"
@@ -34,7 +37,8 @@ embed-resource = "3"
 # section, so the app repeats it here at the same Rune revision.
 [patch.crates-io]
 wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "bf3f9d4a0459af5071cd352df816b610dda7f3a6" }
-# Rune's winit, plus file drops from other apps on Wayland (vendor/winit/src/platform_impl/linux/wayland/dnd.rs).
+# Rune's winit, plus file drops from other apps on Wayland (vendor/winit/src/platform_impl/linux/wayland/dnd.rs)
+# and documents opened from macOS (vendor/winit/src/platform_impl/macos/app_state.rs).
 winit = { path = "vendor/winit" }
 parley_engine = { git = "https://github.com/anomalyco/rune", rev = "bf3f9d4a0459af5071cd352df816b610dda7f3a6" }
 accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "bf3f9d4a0459af5071cd352df816b610dda7f3a6" }

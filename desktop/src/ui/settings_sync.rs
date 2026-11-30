@@ -99,18 +99,24 @@ pub fn provider(id: &str) -> &'static Provider {
 
 /// The form for one provider, as the design's `syncSpec` builds it.
 pub fn spec(s: &App, pid: &str) -> Vec<Field> {
+    let l = s.lang();
     let cfg = s.settings().sync.cfg.get(pid).cloned().unwrap_or_default();
     let val = |k: &str, d: &str| cfg.get(k).filter(|v| !v.is_empty()).cloned().unwrap_or_else(|| d.to_string());
     let vault = s.vault.as_ref().map_or(String::new(), |v| v.name.clone());
-    let prefix = || f("prefix", "Remote folder").opt().def(format!("quire/{vault}/")).hint("inside the bucket");
+    let prefix = || {
+        f("prefix", l.pick("Remote folder", "Cartella remota"))
+            .opt()
+            .def(format!("mark/{vault}/"))
+            .hint(l.pick("inside the bucket", "nel bucket"))
+    };
     let mut out = Vec::new();
     match pid {
         "none" => return out,
         "azure" => {
-            out.push(f("account", "Storage account").ph("mynotesstorage"));
+            out.push(f("account", l.pick("Storage account", "Account di archiviazione")).ph("mynotesstorage"));
             out.push(f("container", "Container").ph("notes"));
-            out.push(f("azAuth", "Sign in with").kind(Kind::Choice).wide().opt().def("key").opts(vec![("key", "account key"), ("sas", "SAS token")]));
-            out.push(f("azKey", if val("azAuth", "key") == "sas" { "SAS token" } else { "Account key" }).kind(Kind::Secret).wide());
+            out.push(f("azAuth", l.pick("Sign in with", "Accedi con")).kind(Kind::Choice).wide().opt().def("key").opts(vec![("key", l.pick("account key", "chiave account")), ("sas", "SAS token")]));
+            out.push(f("azKey", if val("azAuth", "key") == "sas" { "SAS token" } else { l.pick("Account key", "Chiave account") }).kind(Kind::Secret).wide());
             out.push(prefix());
             let ep = format!("https://{}.blob.core.windows.net/{}", val("account", "<account>"), val("container", "<container>"));
             out.push(f("ep", "Endpoint").kind(Kind::Read).wide().opt().value(ep));
@@ -119,12 +125,25 @@ pub fn spec(s: &App, pid: &str) -> Vec<Field> {
         "gcs" => {
             out.push(f("bucket", "Bucket").ph("my-notes"));
             out.push(prefix());
-            out.push(f("gcsAuth", "Sign in with").kind(Kind::Choice).wide().opt().def("sa").opts(vec![("sa", "service account key"), ("hmac", "HMAC keys")]));
+            out.push(
+                f("gcsAuth", l.pick("Sign in with", "Accedi con"))
+                    .kind(Kind::Choice)
+                    .wide()
+                    .opt()
+                    .def("sa")
+                    .opts(vec![("sa", l.pick("service account key", "chiave service account")), ("hmac", l.pick("HMAC keys", "chiavi HMAC"))]),
+            );
             if val("gcsAuth", "sa") == "sa" {
-                out.push(f("gcsJson", "Service account key").kind(Kind::Area).wide().hint("paste the JSON key file").ph("{ \"type\": \"service_account\", \"project_id\": \"…\" }"));
+                out.push(
+                    f("gcsJson", l.pick("Service account key", "Chiave service account"))
+                        .kind(Kind::Area)
+                        .wide()
+                        .hint(l.pick("paste the JSON key file", "incolla il file chiave JSON"))
+                        .ph("{ \"type\": \"service_account\", \"project_id\": \"…\" }"),
+                );
             } else {
                 out.push(f("hmacId", "Access ID"));
-                out.push(f("hmacSecret", "Secret").kind(Kind::Secret));
+                out.push(f("hmacSecret", l.pick("Secret", "Chiave segreta")).kind(Kind::Secret));
             }
             let ep = format!("https://storage.googleapis.com/{}", val("bucket", "<bucket>"));
             out.push(f("ep", "Endpoint").kind(Kind::Read).wide().opt().value(ep));
@@ -134,20 +153,20 @@ pub fn spec(s: &App, pid: &str) -> Vec<Field> {
     }
     let pv = provider(pid);
     if !pv.regions.is_empty() {
-        out.push(f("region", "Region").kind(Kind::Choice).wide().opt().opts(pv.regions.to_vec()).def(pv.regions[0].0));
+        out.push(f("region", l.pick("Region", "Regione")).kind(Kind::Choice).wide().opt().opts(pv.regions.to_vec()).def(pv.regions[0].0));
     }
     if pid == "r2" {
-        out.push(f("accountId", "Account ID").wide().ph("from the R2 overview page"));
+        out.push(f("accountId", "Account ID").wide().ph(l.pick("from the R2 overview page", "dalla pagina panoramica di R2")));
     }
     if pid == "custom" {
         out.push(f("endpoint", "Endpoint").wide().ph("https://minio.example.com:9000"));
-        out.push(f("region", "Region").opt().def("us-east-1"));
-        out.push(f("addressing", "Addressing").kind(Kind::Choice).opt().def("path").opts(vec![("path", "path-style"), ("vhost", "virtual-hosted")]));
+        out.push(f("region", l.pick("Region", "Regione")).opt().def("us-east-1"));
+        out.push(f("addressing", l.pick("Addressing", "Indirizzamento")).kind(Kind::Choice).opt().def("path").opts(vec![("path", "path-style"), ("vhost", "virtual-hosted")]));
     }
-    out.push(f("bucket", if pid == "do" { "Space name" } else { "Bucket" }).ph("my-notes"));
+    out.push(f("bucket", if pid == "do" { l.pick("Space name", "Nome Space") } else { "Bucket" }).ph("my-notes"));
     out.push(prefix());
-    out.push(f("accessKey", if pid == "b2" { "Key ID" } else { "Access key ID" }));
-    out.push(f("secretKey", if pid == "b2" { "Application key" } else { "Secret access key" }).kind(Kind::Secret));
+    out.push(f("accessKey", if pid == "b2" { "Key ID" } else { l.pick("Access key ID", "ID chiave di accesso") }));
+    out.push(f("secretKey", if pid == "b2" { l.pick("Application key", "Chiave applicazione") } else { l.pick("Secret access key", "Chiave segreta") }).kind(Kind::Secret));
     let region = val("region", pv.regions.first().map_or("", |r| r.0));
     let ep = match pid {
         "s3" => Some(format!("https://s3.{region}.amazonaws.com")),
@@ -198,6 +217,7 @@ pub fn set_cfg(s: &mut App, key: &str, v: String) {
 }
 
 pub fn test_sync(s: &mut App) {
+    let l = s.lang();
     let pid = s.settings().sync.provider.clone();
     let fields = spec(s, &pid);
     let missing: Vec<&Field> = fields
@@ -206,11 +226,19 @@ pub fn test_sync(s: &mut App) {
         .collect();
     if !missing.is_empty() {
         let names: Vec<String> = missing.iter().map(|d| d.label.to_lowercase()).collect();
-        s.sync_status = SyncStatus::Error { msg: format!("Fill in {}.", names.join(", ")), missing: missing.iter().map(|d| d.key.to_string()).collect() };
+        let joined = names.join(", ");
+        let msg = match l {
+            crate::i18n::Lang::En => format!("Fill in {joined}."),
+            crate::i18n::Lang::It => format!("Compila: {joined}."),
+        };
+        s.sync_status = SyncStatus::Error { msg, missing: missing.iter().map(|d| d.key.to_string()).collect() };
         return;
     }
     if s.settings().sync.encrypt && s.settings().sync.pass.chars().count() < 12 {
-        s.sync_status = SyncStatus::Error { msg: "The passphrase needs at least 12 characters.".into(), missing: Vec::new() };
+        s.sync_status = SyncStatus::Error {
+            msg: l.pick("The passphrase needs at least 12 characters.", "La passphrase deve avere almeno 12 caratteri.").into(),
+            missing: Vec::new(),
+        };
         return;
     }
     s.start_test();
@@ -219,6 +247,7 @@ pub fn test_sync(s: &mut App) {
 pub fn sync(v: V) -> El {
     let p = v.p;
     let s = v.s;
+    let l = v.lang();
     let sy = &s.settings().sync;
     let pid = sy.provider.clone();
     let w = body_width(v);
@@ -233,6 +262,8 @@ pub fn sync(v: V) -> El {
         }
         let on = pv.id == pid;
         let id = pv.id;
+        let pv_name = l.provider_name(pv.id, pv.name);
+        let pv_kind = l.provider_kind(pv.id, pv.kind);
         let mut card = col()
             .key(format!("pv-{id}"))
             .w(card_w)
@@ -245,7 +276,7 @@ pub fn sync(v: V) -> El {
             .border_layout()
             .role("radio")
             .checked(on)
-            .label(pv.name)
+            .label(pv_name)
             .on_press(move |s: &mut App| {
                 if s.settings().sync.provider != id {
                     s.settings_mut().sync.provider = id.into();
@@ -253,8 +284,8 @@ pub fn sync(v: V) -> El {
                     s.sync_status = SyncStatus::Idle;
                 }
             })
-            .child(text(pv.name).font(sans(13.0, 500.0)).color(p.ink).truncate().max_w(card_w - 26.0))
-            .child(text(pv.kind).font(mono(10.5, 400.0)).color(if on { p.acc } else { p.mute }).truncate().max_w(card_w - 26.0));
+            .child(text(pv_name).font(sans(13.0, 500.0)).color(p.ink).truncate().max_w(card_w - 26.0))
+            .child(text(pv_kind).font(mono(10.5, 400.0)).color(if on { p.acc } else { p.mute }).truncate().max_w(card_w - 26.0));
         if on {
             card = card.box_shadow(rune::Shadow { x: 0.0, y: 0.0, blur: 0.0, spread: 1.0, color: p.acc, inset: false });
         }
@@ -262,7 +293,16 @@ pub fn sync(v: V) -> El {
     }
     grid = grid.child(line);
     let mut c = col().key("sync-set").w_full().child(
-        block(v, "backend", "Storage backend", Some(&crate::md::pretty("Notes always live on this computer first. A backend keeps a copy in object storage you control."))).child(grid),
+        block(
+            v,
+            "backend",
+            l.pick("Storage backend", "Archiviazione remota"),
+            Some(&crate::md::pretty(l.pick(
+                "Notes always live on this computer first. A backend keeps a copy in object storage you control.",
+                "Le note restano sempre prima su questo computer. Un backend mantiene una copia su uno spazio cloud sotto il tuo controllo.",
+            ))),
+        )
+        .child(grid),
     );
     if pid == "none" {
         return c;
@@ -294,16 +334,31 @@ pub fn sync(v: V) -> El {
     if !pending.is_empty() {
         form = form.child(row().w_full().gap(12.0).children(pending.drain(..)));
     }
-    c = c.child(col().key("provider-form").w_full().pt(16.0).pb(18.0).border_sides([1.0, 0.0, 0.0, 0.0], p.line).border_layout().child(label(pv.full, sans(14.0, 500.0), p.ink)).child(form));
-    let when = |id: &'static str, l: &str| seg(l, sy.when == id, move |s, _| s.settings_mut().sync.when = id.into());
-    c = c.child(row_(v, "when", "When to sync", Some("On save uploads a note a moment after you stop typing."), settings_seg(p, "when-seg", vec![when("save", "On save"), when("interval", "Every 5 min"), when("manual", "Manually")])));
+    c = c.child(col().key("provider-form").w_full().pt(16.0).pb(18.0).border_sides([1.0, 0.0, 0.0, 0.0], p.line).border_layout().child(label(l.provider_full(pv.id, pv.full), sans(14.0, 500.0), p.ink)).child(form));
+    let when = |id: &'static str, lbl: &str| seg(lbl, sy.when == id, move |s, _| s.settings_mut().sync.when = id.into());
+    c = c.child(row_(
+        v,
+        "when",
+        l.pick("When to sync", "Quando sincronizzare"),
+        Some(l.pick("On save uploads a note a moment after you stop typing.", "Al salvataggio carica la nota un attimo dopo che smetti di scrivere.")),
+        settings_seg(
+            p,
+            "when-seg",
+            vec![
+                when("save", l.pick("On save", "Al salvataggio")),
+                when("interval", l.pick("Every 5 min", "Ogni 5 min")),
+                when("manual", l.pick("Manually", "Manualmente")),
+            ],
+        ),
+    ));
     let enc = sy.encrypt;
+    let enc_lbl = l.pick("Encrypt before upload", "Cifra prima del caricamento");
     c = c.child(row_(
         v,
         "encrypt",
-        "Encrypt before upload",
-        Some("Notes are encrypted on this computer, so the provider only stores ciphertext."),
-        switch(p, "enc-switch", enc, "Encrypt before upload", |s, _| {
+        enc_lbl,
+        Some(l.pick("Notes are encrypted on this computer, so the provider only stores ciphertext.", "Le note vengono cifrate su questo computer: il provider memorizza solo testo cifrato.")),
+        switch(p, "enc-switch", enc, enc_lbl, |s, _| {
             let e = s.settings().sync.encrypt;
             s.settings_mut().sync.encrypt = !e;
             s.sync_changed();
@@ -318,26 +373,49 @@ pub fn sync(v: V) -> El {
                 .gap(6.0)
                 .pb(16.0)
                 .child(label("Passphrase", sans(12.5, 500.0), p.ink2))
-                .child(text_box(v, "pass", pass, "At least 12 characters", true, false, 320.0, |s, t| {
+                .child(text_box(v, "pass", pass, l.pick("At least 12 characters", "Almeno 12 caratteri"), true, false, 320.0, |s, t| {
                     s.settings_mut().sync.pass = t;
                     s.sync_changed();
                 }))
-                .child(label("If you lose this passphrase, the remote copy can't be recovered.", sans(12.0, 400.0), p.mute)),
+                .child(label(l.pick("If you lose this passphrase, the remote copy can't be recovered.", "Se perdi questa passphrase, la copia remota non potrà essere recuperata."), sans(12.0, 400.0), p.mute)),
         );
     }
     let (msg, color) = match &s.sync_status {
-        SyncStatus::Idle if sy.connected && s.sync.error.is_some() => (format!("The last sync failed. {}", s.sync.error.clone().unwrap_or_default()), p.err),
+        SyncStatus::Idle if sy.connected && s.sync.error.is_some() => {
+            let err = s.sync.error.clone().unwrap_or_default();
+            let text = match l {
+                crate::i18n::Lang::En => format!("The last sync failed. {err}"),
+                crate::i18n::Lang::It => format!("L'ultima sincronizzazione non è riuscita. {err}"),
+            };
+            (text, p.err)
+        }
         SyncStatus::Idle if sy.connected => (
             match sy.last_sync {
-                Some(t) => format!("Connected. Last synced {}.", crate::sync::app::ago(t)),
-                None => "Connected. Not synced yet.".to_string(),
+                Some(t) => {
+                    let ago = crate::sync::app::ago_lang(t, l);
+                    match l {
+                        crate::i18n::Lang::En => format!("Connected. Last synced {ago}."),
+                        crate::i18n::Lang::It => format!("Connesso. Ultima sincronizzazione {ago}."),
+                    }
+                }
+                None => l.pick("Connected. Not synced yet.", "Connesso. Non ancora sincronizzato.").to_string(),
             },
             p.mute,
         ),
-        SyncStatus::Idle => ("Not connected yet.".to_string(), p.mute),
+        SyncStatus::Idle => (l.pick("Not connected yet.", "Non ancora connesso.").to_string(), p.mute),
         SyncStatus::Testing { msg } => (msg.clone(), p.mute),
         SyncStatus::Error { msg, .. } => (msg.clone(), p.err),
         SyncStatus::Ok { msg } => (msg.clone(), p.ink2),
+    };
+    let held = s.sync_held();
+    let (msg, color) = if held && matches!(s.sync_status, SyncStatus::Idle | SyncStatus::Ok { .. }) {
+        let text = l.pick(
+            "Sync is off for this folder, because Mark opened it to show a file.",
+            "La sincronizzazione è disattivata per questa cartella, perché Mark l'ha aperta per mostrare un file.",
+        );
+        (text.to_string(), p.ink2)
+    } else {
+        (msg, color)
     };
     let working = s.sync.testing() || s.sync.busy();
     c = c.child(
@@ -351,19 +429,21 @@ pub fn sync(v: V) -> El {
             .center_y()
             .border_sides([1.0, 0.0, 0.0, 0.0], p.line)
             .border_layout()
-            .child(primary_button(p, "test", if s.sync.testing() { "Working…" } else { "Test connection" }, 32.0, 14.0, 13.0, |s, _| {
+            .child(primary_button(p, "test", if s.sync.testing() { l.pick("Working…", "Verifica…") } else { l.pick("Test connection", "Verifica connessione") }, 32.0, 14.0, 13.0, |s, _| {
                 if !s.sync.testing() {
                     test_sync(s);
                 }
             }))
-            .children(if sy.connected && !working {
-                vec![super::widgets::outline_button(p, "sync-now", "Sync now", 32.0, |s, _| s.sync_now()).px(14.0)]
+            .children(if held {
+                vec![super::widgets::outline_button(p, "sync-allow", l.pick("Sync this folder", "Sincronizza questa cartella"), 32.0, |s, _| s.allow_sync()).px(14.0)]
+            } else if sy.connected && !working {
+                vec![super::widgets::outline_button(p, "sync-now", l.pick("Sync now", "Sincronizza ora"), 32.0, |s, _| s.sync_now()).px(14.0)]
             } else {
                 Vec::new()
             })
             .child(text(msg).font(sans(12.5, 400.0).lh(12.5 * 1.45)).color(color).wrap().grow(1.0).min_w(180.0)),
     );
-    c.child(label("Keys are saved in Quire's settings file, never inside the notes folder.", mono(11.0, 400.0).lh(16.5), p.mute).pt(14.0).wrap())
+    c.child(label(l.pick("Keys are saved in Mark's settings file, never inside the notes folder.", "Le chiavi sono salvate nel file di configurazione di Mark, mai nella cartella delle note."), mono(11.0, 400.0).lh(16.5), p.mute).pt(14.0).wrap())
 }
 
 fn field(v: V, pid: &str, fd: &Field, bad: bool) -> El {
@@ -507,7 +587,7 @@ pub fn text_box(v: V, fk: &str, value: String, ph: &'static str, secret: bool, b
                         e.set_secure(!s.reveal.contains(&rk));
                     }
                 })
-                .child(label(if revealed { "hide" } else { "show" }, mono(11.0, 400.0), p.mute).group_color(p.ink)),
+                .child(label(if revealed { v.lang().pick("hide", "nascondi") } else { v.lang().pick("show", "mostra") }, mono(11.0, 400.0), p.mute).group_color(p.ink)),
         );
     }
     let _ = (desc_text, Color::TRANSPARENT);

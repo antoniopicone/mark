@@ -529,3 +529,35 @@ pub enum OptionAsAlt {
     #[default]
     None,
 }
+
+/// Mark: files the system asked the app to open (Finder, the Dock, `open`).
+pub mod opened_files {
+    use std::path::PathBuf;
+    use std::sync::Mutex;
+
+    type Notify = Box<dyn Fn() + Send>;
+
+    static PENDING: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+    static NOTIFY: Mutex<Option<Notify>> = Mutex::new(None);
+
+    pub(crate) fn push(paths: Vec<PathBuf>) {
+        if paths.is_empty() {
+            return;
+        }
+        PENDING.lock().unwrap_or_else(|e| e.into_inner()).extend(paths);
+        if let Some(notify) = &*NOTIFY.lock().unwrap_or_else(|e| e.into_inner()) {
+            notify();
+        }
+    }
+
+    /// Takes the paths that arrived since the last call, including the ones that launched
+    /// the app.
+    pub fn take() -> Vec<PathBuf> {
+        std::mem::take(&mut *PENDING.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    /// Calls `notify` on the main thread each time paths arrive.
+    pub fn on_arrival(notify: impl Fn() + Send + 'static) {
+        *NOTIFY.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(notify));
+    }
+}

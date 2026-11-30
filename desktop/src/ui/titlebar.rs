@@ -15,6 +15,7 @@ pub fn titlebar(v: V) -> El {
 fn bar(v: V) -> El {
     let p = v.p;
     let s = v.s;
+    let l = v.lang();
     let left_visible = v.left_visible();
     // The 38-point tabs sit on the bar's bottom edge, one point low, so their labels are centred
     // 24 points down, near the middle of the 42-point bar. The icons on both sides centre on the
@@ -26,14 +27,14 @@ fn bar(v: V) -> El {
     left = left
         .child(dots(p))
         .child(el().grow(1.0))
-        .child(icon_button(p, "toggle-left", &SIDEBAR_LEFT, 16.0, "Toggle sidebar").on_press(|s: &mut App| s.toggle_left()));
+        .child(icon_button(p, "toggle-left", &SIDEBAR_LEFT, 16.0, l.pick("Toggle sidebar", "Mostra/nascondi barra laterale")).on_press(|s: &mut App| s.toggle_left()));
 
     // With the sidebar open, the first tab's left border sits on the line where the content starts.
     let mut tabs = row().key("tabs").grow(1.0).min_w(0.0).h(42.0).items_end().gap(2.0).pl(if left_visible { 0.0 } else { 6.0 }).pr(4.0).clip_rounded(0.0).offset(0.0, 1.0);
     for p_ in s.tabs.iter().filter(|t| s.files().contains_key(*t)) {
         tabs = tabs.child(tab(v, p_));
     }
-    tabs = tabs.child(icon_button(p, "new-tab", &PLUS, 12.0, "New note").mb(4.75).ml(2.0).on_press_tx(|s: &mut App, tx| s.new_note(None, tx)));
+    tabs = tabs.child(icon_button(p, "new-tab", &PLUS, 12.0, l.pick("New note", "Nuova nota")).mb(4.75).ml(2.0).on_press_tx(|s: &mut App, tx| s.new_note(None, tx)));
 
     let mut right = row().key("right-zone").h(42.0).pt(6.5).pl(6.0).pr(10.0).gap(6.0).center_y();
     if let Some(rel) = &s.update.available {
@@ -42,15 +43,15 @@ fn bar(v: V) -> El {
     if v.has_doc() {
         // One button flips between source and preview. Its icon shows where it goes.
         let (glyph, help) = if s.mode == Mode::Source {
-            (&EYE, format!("Show preview ({})", crate::keys::k(&["Mod", "E"])))
+            (&EYE, format!("{} ({})", l.pick("Show preview", "Mostra anteprima"), crate::keys::k(&["Mod", "E"])))
         } else {
-            (&CODE, format!("Show source ({})", crate::keys::k(&["Mod", "E"])))
+            (&CODE, format!("{} ({})", l.pick("Show source", "Mostra sorgente"), crate::keys::k(&["Mod", "E"])))
         };
         right = right.child(icon_button(p, "mode", glyph, 16.0, &help).role("switch").checked(s.mode == Mode::Preview).on_press_tx(|s: &mut App, tx| s.toggle_mode(tx)));
-        let help = format!("Focus mode ({})", crate::keys::k(&["Mod", "."]));
+        let help = format!("{} ({})", l.pick("Focus mode", "Modalità concentrazione"), crate::keys::k(&["Mod", "."]));
         right = right.child(icon_button(p, "focus", &FOCUS, 16.0, &help).on_press_tx(|s: &mut App, tx| s.toggle_focus(tx)));
     }
-    right = right.child(icon_button(p, "toggle-right", &SIDEBAR_RIGHT, 16.0, "Toggle outline").on_press(|s: &mut App| s.toggle_right()));
+    right = right.child(icon_button(p, "toggle-right", &SIDEBAR_RIGHT, 16.0, l.pick("Toggle outline", "Mostra/nascondi struttura")).on_press(|s: &mut App| s.toggle_right()));
 
     row()
         .key("titlebar")
@@ -64,11 +65,15 @@ fn bar(v: V) -> El {
         .child(el().w(v.trailing))
 }
 
-/// The Update button: a newer release is out. A press installs it and restarts Quire.
+/// The Update button: a newer release is out. A press installs it and restarts Mark.
 fn update_button(v: V, version: &str) -> El {
     let p = v.p;
+    let l = v.lang();
     let busy = v.s.update.applying();
-    let help = format!("Quire {version} is out. Select to update.");
+    let help = match l {
+        crate::i18n::Lang::En => format!("Mark {version} is out. Select to update."),
+        crate::i18n::Lang::It => format!("È disponibile Mark {version}. Seleziona per aggiornare."),
+    };
     let mut b = row()
         .key("update")
         .h(24.0)
@@ -80,7 +85,11 @@ fn update_button(v: V, version: &str) -> El {
         .role("button")
         .label(help.clone())
         .help(help)
-        .child(label(if busy { "Updating…" } else { "Update" }, sans(12.5, 500.0), p.on_acc));
+        .child(label(
+            if busy { l.pick("Updating…", "Aggiornamento…") } else { l.pick("Update", "Aggiorna") },
+            sans(12.5, 500.0),
+            p.on_acc,
+        ));
     if !busy {
         b = b.hover(p.button_hover).on_press_tx(|s: &mut App, tx| s.start_update(tx));
     }
@@ -121,6 +130,7 @@ fn tab(v: V, path: &str) -> El {
     // Every tab has a 1 px border that takes room, transparent unless active, as in CSS.
     t = t.border_sides([1.0, 1.0, 0.0, 1.0], if on { p.line } else { Color::TRANSPARENT }).border_layout();
     let name = text(md::base(path)).font(sans(13.0, 400.0)).color(if on { p.ink } else { p.mute }).group_color(p.ink).truncate().grow(1.0).shrink().min_w(0.0);
+    let close_lbl = v.lang().pick("Close", "Chiudi");
     let close = row()
         .key("x")
         .size(20.0, 20.0)
@@ -128,8 +138,8 @@ fn tab(v: V, path: &str) -> El {
         .radius(5.0)
         .hover(p.hover)
         .hover_group()
-        .label("Close")
-        .help("Close")
+        .label(close_lbl)
+        .help(close_lbl)
         .on_press(move |s: &mut App| s.close_tab(&close_path))
         .child(icon(&CLOSE, 8.0).color(p.mute).group_opacity(if on { 1.0 } else { 0.55 }, 1.0));
     t.child(name).child(close)
@@ -160,7 +170,7 @@ fn focus_bar(v: V) -> El {
                 .hover_group()
                 .role("button")
                 .on_press_tx(|s: &mut App, tx| s.toggle_focus(tx))
-                .child(label("leave focus · esc", mono(11.5, 400.0), p.mute).group_color(p.ink)),
+                .child(label(v.lang().pick("leave focus · esc", "esci · esc"), mono(11.5, 400.0), p.mute).group_color(p.ink)),
         )
         .child(el().w(v.trailing));
     el().key("titlebar").h(42.0).w_full().window_drag().hover_group().hover_motion(rune::Spring::new(0.25, 0.0), rune::Spring::new(0.25, 0.0)).child(inner)

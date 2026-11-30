@@ -97,7 +97,7 @@ impl App {
             None => (String::new(), String::new()),
         };
         let folder = if sub.is_empty() { base_folder } else { md::join(&base_folder, &sub) };
-        let bn = if bn.is_empty() { "Untitled".to_string() } else { bn };
+        let bn = if bn.is_empty() { self.lang().pick("Untitled", "Senza titolo").to_string() } else { bn };
         let p = self.unique_path(&folder, &bn);
         let content = if name.is_some() { format!("# {bn}\n\n") } else { String::new() };
         if let Some(v) = &mut self.vault {
@@ -147,9 +147,13 @@ impl App {
             return;
         }
         let path = md::join(&nf.parent, &name);
+        let lang = self.lang();
         let Some(v) = &mut self.vault else { return };
         if v.folders.contains(&path) {
-            self.notice = Some(format!("A folder named {name} is already there."));
+            self.notice = Some(match lang {
+                crate::i18n::Lang::En => format!("A folder named {name} is already there."),
+                crate::i18n::Lang::It => format!("Esiste già una cartella chiamata {name}."),
+            });
             return;
         }
         v.folders.push(path.clone());
@@ -173,7 +177,11 @@ impl App {
         let to = md::join(folder, &name);
         let exists = self.files().contains_key(&to) || self.vault.as_ref().is_some_and(|v| v.path.join(&to).exists());
         if exists {
-            self.notice = Some(format!("{} already has a note named {}.", if folder.is_empty() { "The folder root" } else { folder }, md::base(&name)));
+            let base = md::base(&name);
+            self.notice = Some(match self.lang() {
+                crate::i18n::Lang::En => format!("{} already has a note named {base}.", if folder.is_empty() { "The folder root" } else { folder }),
+                crate::i18n::Lang::It => format!("{} contiene già una nota chiamata {base}.", if folder.is_empty() { "La cartella principale" } else { folder }),
+            });
             return;
         }
         self.flush_notes();

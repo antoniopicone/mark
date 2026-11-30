@@ -35,6 +35,9 @@ pub struct V<'a> {
 }
 
 impl V<'_> {
+    pub fn lang(&self) -> crate::i18n::Lang {
+        self.s.lang()
+    }
     pub fn is_vault(&self) -> bool {
         self.s.screen == Screen::Vault
     }
@@ -78,7 +81,14 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
 
     let focus = v.focus();
     let win_bg = if v.is_vault() && !focus { p.side } else { p.bg };
-    let mut root = col().key("root").w_full().h_full().fill(win_bg);
+    // Notes and folders dropped anywhere on the window open. Images go to the sheet.
+    let mut root = col()
+        .key("root")
+        .w_full()
+        .h_full()
+        .fill(win_bg)
+        .on_drop_files(|s: &mut App, files, tx| s.open_paths(files, tx))
+        .accepts_files(crate::open::accepts);
     root = match s.screen {
         Screen::Welcome => root.child(welcome::welcome(v)),
         Screen::Vault => root.child(titlebar::titlebar(v)).child(editor::body(v)),
@@ -137,7 +147,7 @@ fn notice(v: V, msg: &str) -> El {
         .paint_order(60)
         .child(widgets::label(msg, theme::sans(12.5, 400.0).lh(18.0), p.err).wrap().grow(1.0).shrink())
         .child(
-            widgets::label("dismiss", theme::mono(11.0, 400.0), p.mute)
+            widgets::label(v.lang().pick("dismiss", "chiudi"), theme::mono(11.0, 400.0), p.mute)
                 .key("notice-x")
                 .on_press(|s: &mut App| s.notice = None),
         )

@@ -1,5 +1,6 @@
 use std::cell::{Cell, RefCell};
 use std::mem;
+use std::path::PathBuf;
 use std::rc::Weak;
 use std::time::Instant;
 
@@ -8,7 +9,9 @@ use objc2::{declare_class, msg_send_id, mutability, ClassType, DeclaredClass};
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSRunningApplication,
 };
-use objc2_foundation::{MainThreadMarker, NSNotification, NSObject, NSObjectProtocol};
+use objc2_foundation::{
+    MainThreadMarker, NSArray, NSNotification, NSObject, NSObjectProtocol, NSURL,
+};
 
 use super::event_handler::EventHandler;
 use super::event_loop::{notify_windows_of_exit, stop_app_immediately, ActiveEventLoop, PanicInfo};
@@ -69,6 +72,26 @@ declare_class!(
         #[method(applicationWillTerminate:)]
         fn app_will_terminate(&self, notification: &NSNotification) {
             self.will_terminate(notification)
+        }
+
+        // Mark: documents from Finder, the Dock or `open`. At launch AppKit calls this
+        // before `applicationDidFinishLaunching:`.
+        #[method(application:openURLs:)]
+        fn application_open_urls(&self, app: &NSApplication, urls: &NSArray<NSURL>) {
+            trace_scope!("application:openURLs:");
+            let paths = urls
+                .iter()
+                .filter(|url| unsafe { url.isFileURL() })
+                .filter_map(|url| unsafe { url.path() })
+                .map(|path| PathBuf::from(path.to_string()))
+                .collect();
+            // A minimized window comes back to show the document.
+            for window in app.windows().iter() {
+                if window.isMiniaturized() {
+                    unsafe { window.deminiaturize(None) };
+                }
+            }
+            crate::platform::macos::opened_files::push(paths);
         }
     }
 );

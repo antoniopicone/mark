@@ -1679,6 +1679,26 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
+name = "mark"
+version = "0.5.9"
+dependencies = [
+ "aes-gcm",
+ "base64",
+ "embed-resource",
+ "getrandom 0.2.17",
+ "hmac",
+ "objc2 0.5.3",
+ "pbkdf2",
+ "rsa",
+ "rune",
+ "serde",
+ "serde_json",
+ "sha2",
+ "ureq",
+ "winit",
+]
+
+[[package]]
 name = "memchr"
 version = "2.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2702,25 +2722,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "quire"
-version = "0.5.9"
-dependencies = [
- "aes-gcm",
- "base64",
- "embed-resource",
- "getrandom 0.2.17",
- "hmac",
- "objc2 0.5.3",
- "pbkdf2",
- "rsa",
- "rune",
- "serde",
- "serde_json",
- "sha2",
- "ureq",
-]
-
-[[package]]
 name = "quote"
 version = "1.0.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2937,7 +2938,6 @@ dependencies = [
 [[package]]
 name = "rune"
 version = "0.0.1"
-source = "git+https://github.com/anomalyco/rune?rev=bf3f9d4a0459af5071cd352df816b610dda7f3a6#bf3f9d4a0459af5071cd352df816b610dda7f3a6"
 dependencies = [
  "accesskit",
  "accesskit_macos",

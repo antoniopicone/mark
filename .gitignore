@@ -1,11 +1,13 @@
-# Rust
-desktop/target/
-# Android
-android/.gradle/
-android/build/
-android/app/build/
-android/local.properties
-android/.kotlin/
-android/build-check/
-*.iml
+# Rust (also covers crates built on their own, e.g. desktop/vendor/winit)
+target/
+
+# Editors and IDEs
 .idea/
+.vscode/
+*.iml
+
+# macOS
+.DS_Store
+
+# Claude Code, local settings only
+.claude/settings.local.json

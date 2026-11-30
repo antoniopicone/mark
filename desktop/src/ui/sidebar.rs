@@ -35,12 +35,17 @@ pub fn sidebar(v: V) -> El {
             .child(icon(&CHEVRON_DOWN, 10.0).color(p.mute)),
     );
 
+    let l = v.lang();
     let mut tabs = row().key("panel-tabs").gap(2.0).pl(12.0).pr(12.0).pb(10.0).center_y();
-    for (id, lbl) in [(Panel::Files, "files"), (Panel::Search, "search"), (Panel::Tags, "tags")] {
+    for (id, key, lbl) in [
+        (Panel::Files, "files", l.pick("files", "file")),
+        (Panel::Search, "search", l.pick("search", "cerca")),
+        (Panel::Tags, "tags", l.pick("tags", "tag")),
+    ] {
         let on = s.left_panel == id;
         tabs = tabs.child(
             row()
-                .key(format!("panel-{lbl}"))
+                .key(format!("panel-{key}"))
                 .h(24.0)
                 .px(8.0)
                 .center()
@@ -59,6 +64,7 @@ pub fn sidebar(v: V) -> El {
     }
 
     if s.left_panel == Panel::Files {
+        let nf_lbl = l.pick("New folder", "Nuova cartella");
         tabs = tabs.child(el().grow(1.0)).child(
             row()
                 .key("new-folder-button")
@@ -67,8 +73,8 @@ pub fn sidebar(v: V) -> El {
                 .radius(6.0)
                 .hover(p.hover)
                 .hover_group()
-                .label("New folder")
-                .help("New folder")
+                .label(nf_lbl)
+                .help(nf_lbl)
                 .on_press_tx(|s: &mut App, tx| s.start_new_folder("", tx))
                 .child(icon(&FOLDER_PLUS, 15.0).color(p.mute).group_color(p.ink)),
         );
@@ -100,8 +106,8 @@ pub fn sidebar(v: V) -> El {
         .pt(6.0)
         .px(8.0)
         .pb(10.0)
-        .child(foot_btn("foot-new", "New note", k(&["Mod", "N"]), |s, tx| s.new_note(None, tx)))
-        .child(foot_btn("foot-settings", "Settings", k(&["Mod", ","]), |s, _| s.open_settings()));
+        .child(foot_btn("foot-new", l.pick("New note", "Nuova nota"), k(&["Mod", "N"]), |s, tx| s.new_note(None, tx)))
+        .child(foot_btn("foot-settings", l.pick("Settings", "Impostazioni"), k(&["Mod", ","]), |s, _| s.open_settings()));
 
     let mut side = col().key("sidebar").w(248.0).h_full().min_h(0.0).child(head).child(tabs).child(list).child(foot);
     if s.vault_menu {
@@ -112,6 +118,7 @@ pub fn sidebar(v: V) -> El {
 
 fn vault_menu(v: V) -> El {
     let p = v.p;
+    let l = v.lang();
     let path = v.s.vault.as_ref().map_or(String::new(), |x| crate::store::tilde(&x.path));
     let item = |key: &str, t: &str, run: fn(&mut App, &mut rune::Tx)| {
         row()
@@ -139,8 +146,8 @@ fn vault_menu(v: V) -> El {
         .role("menu")
         .modal(true, |s: &mut App| s.vault_menu = false)
         .child(text(path).font(mono(11.0, 400.0).lh(11.0 * 1.45)).color(p.mute).wrap().wrap_anywhere().pt(7.0).px(10.0).pb(8.0))
-        .child(item("menu-switch", "Switch folder…", |s, tx| s.go_welcome(tx)))
-        .child(item("menu-settings", "Settings", |s, _| s.open_settings()));
+        .child(item("menu-switch", l.pick("Switch folder…", "Cambia cartella…"), |s, tx| s.go_welcome(tx)))
+        .child(item("menu-settings", l.pick("Settings", "Impostazioni"), |s, _| s.open_settings()));
     el().key("vault-menu-layer").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).paint_order(31).child(panel)
 }
 
@@ -197,7 +204,7 @@ fn files_panel(v: V) -> El {
         c = c.fill(p.soft.alpha(0.5)).radius(6.0);
     }
     if vault.files.is_empty() && s.new_folder.is_none() {
-        c = c.child(label("No notes yet.", sans(13.0, 400.0), p.mute).py(6.0).px(22.0));
+        c = c.child(label(v.lang().pick("No notes yet.", "Nessuna nota."), sans(13.0, 400.0), p.mute).py(6.0).px(22.0));
     }
     c.children(rows)
 }
@@ -217,14 +224,15 @@ fn walk(v: V, n: &Node, depth: usize, rows: &mut Vec<El>) {
         let path = f.path.clone();
         let menu_path = f.path.clone();
         let add_path = f.path.clone();
+        let l = v.lang();
         let add = row()
             .key("add")
             .size(20.0, 20.0)
             .center()
             .radius(5.0)
             .hover(v.p.hover)
-            .label("New note in this folder")
-            .help("New note here")
+            .label(l.pick("New note in this folder", "Nuova nota in questa cartella"))
+            .help(l.pick("New note here", "Nuova nota qui"))
             .group_opacity(0.0, 1.0)
             .on_press_tx(move |s: &mut App, tx| s.new_note_in(Some(&add_path), None, tx))
             .child(icon(&PLUS, 10.0).color(v.p.mute));
@@ -263,10 +271,11 @@ fn note_row(v: V, f: &str, depth: usize) -> El {
 fn pins_group(v: V, pinned: &[String]) -> El {
     let p = v.p;
     let s = v.s;
+    let l = v.lang();
     let open = s.pins_open;
     let target = s.dragging.as_ref().is_some_and(|d| d.active && d.pin);
-    let mut head = tree_row(v, "pins-head", "Pinned", 0, true, open, false, Some(&PIN))
-        .help(format!("{} pinned {}", pinned.len(), if pinned.len() == 1 { "note" } else { "notes" }))
+    let mut head = tree_row(v, "pins-head", l.pick("Pinned", "In evidenza"), 0, true, open, false, Some(&PIN))
+        .help(l.pinned_count(pinned.len()))
         .on_press(|s: &mut App| s.toggle_pins_open());
     if target {
         head = head.fill(p.soft).border(1.0, p.acc.alpha(0.45));
@@ -352,9 +361,9 @@ fn new_folder_row(v: V, depth: usize, edit: &rune::TextEdit) -> El {
                     .single_line()
                     .w_full()
                     .color(p.ink)
-                    .placeholder("Folder name", theme::hex("#9a9184"))
+                    .placeholder(v.lang().pick("Folder name", "Nome cartella"), theme::hex("#9a9184"))
                     .caret(p.ink, p.sel)
-                    .label("New folder name")
+                    .label(v.lang().pick("New folder name", "Nome nuova cartella"))
                     .on_edit(|s: &mut App| &mut s.new_folder.get_or_insert_with(|| crate::folders::NewFolder { parent: String::new(), edit: rune::TextEdit::new("") }).edit)
                     .on_submit(|s: &mut App, _| s.commit_new_folder())
                     .on_input_key(|s: &mut App, ev: &rune::KeyEvent, _| {
@@ -372,6 +381,7 @@ fn new_folder_row(v: V, depth: usize, edit: &rune::TextEdit) -> El {
 /// delete for a folder.
 pub fn tree_menu(v: V) -> El {
     let p = v.p;
+    let l = v.lang();
     let Some(m) = &v.s.tree_menu else { return el() };
     if let (MenuOn::Folder(f), true) = (&m.on, m.confirm) {
         return confirm_delete_folder(v, f, m.x, m.y);
@@ -382,34 +392,38 @@ pub fn tree_menu(v: V) -> El {
         MenuOn::Folder(f) => {
             let (f2, f3) = (f.clone(), f.clone());
             let (mx, my) = (m.x, m.y);
-            items.push(("New note here", Box::new(move |s, tx| s.new_note_in(Some(&f), None, tx))));
-            items.push(("New folder here", Box::new(move |s, tx| s.start_new_folder(&f2, tx))));
-            items.push(("Delete folder", Box::new(move |s, _| s.ask_delete_folder(&f3, mx, my))));
+            items.push((l.pick("New note here", "Nuova nota qui"), Box::new(move |s, tx| s.new_note_in(Some(&f), None, tx))));
+            items.push((l.pick("New folder here", "Nuova cartella qui"), Box::new(move |s, tx| s.start_new_folder(&f2, tx))));
+            items.push((l.pick("Delete folder", "Elimina cartella"), Box::new(move |s, _| s.ask_delete_folder(&f3, mx, my))));
         }
         MenuOn::Note(n) => {
             let (n1, n2, n3, n4) = (n.clone(), n.clone(), n.clone(), n.clone());
-            let pin = if v.s.is_pinned(&n) { "Unpin" } else { "Pin" };
+            let pin = if v.s.is_pinned(&n) {
+                l.pick("Unpin", "Rimuovi in evidenza")
+            } else {
+                l.pick("Pin", "Metti in evidenza")
+            };
             items.push((pin, Box::new(move |s, _| s.toggle_pin(&n4))));
-            items.push(("New note here", Box::new(move |s, tx| s.new_note_in(Some(md::dir(&n1)), None, tx))));
-            items.push(("Rename", Box::new(move |s, tx| {
+            items.push((l.pick("New note here", "Nuova nota qui"), Box::new(move |s, tx| s.new_note_in(Some(md::dir(&n1)), None, tx))));
+            items.push((l.pick("Rename", "Rinomina"), Box::new(move |s, tx| {
                 s.tree_menu = None;
                 s.open_file(&n2, None, tx);
                 s.start_rename(tx);
             })));
             if !md::dir(&n).is_empty() {
-                items.push(("Move to folder root", Box::new(move |s, tx| {
+                items.push((l.pick("Move to folder root", "Sposta nella cartella principale"), Box::new(move |s, tx| {
                     s.tree_menu = None;
                     s.move_note(&n3, "", tx);
                 })));
             }
-            items.push(("Delete note", Box::new(move |s, _| {
+            items.push((l.pick("Delete note", "Elimina nota"), Box::new(move |s, _| {
                 s.tree_menu = None;
                 s.delete_path(&n);
             })));
         }
         MenuOn::Root => {
-            items.push(("New note", Box::new(|s, tx| s.new_note_in(Some(""), None, tx))));
-            items.push(("New folder", Box::new(|s, tx| s.start_new_folder("", tx))));
+            items.push((l.pick("New note", "Nuova nota"), Box::new(|s, tx| s.new_note_in(Some(""), None, tx))));
+            items.push((l.pick("New folder", "Nuova cartella"), Box::new(|s, tx| s.start_new_folder("", tx))));
         }
     }
     let w = 200.0;
@@ -443,9 +457,10 @@ pub fn tree_menu(v: V) -> El {
 /// The tree menu's second step for a folder with notes: what moves to the trash, and two buttons.
 fn confirm_delete_folder(v: V, folder: &str, mx: f32, my: f32) -> El {
     let p = v.p;
+    let l = v.lang();
     let n = v.s.notes_in(folder).len();
     let name = folder.rsplit('/').next().unwrap_or(folder);
-    let msg = format!("Move {name} and its {n} {} to the trash?", if n == 1 { "note" } else { "notes" });
+    let msg = l.confirm_delete_folder(name, n);
     let w = 260.0;
     let h = 104.0;
     let x = mx.min(v.vw - w - 8.0).max(8.0);
@@ -473,8 +488,8 @@ fn confirm_delete_folder(v: V, folder: &str, mx: f32, my: f32) -> El {
             row()
                 .gap(4.0)
                 .child(el().grow(1.0))
-                .child(button("tm-cancel", "Cancel", p.ink2).on_press(|s: &mut App| s.tree_menu = None))
-                .child(button("tm-delete", "Delete", p.err).on_press(move |s: &mut App| {
+                .child(button("tm-cancel", l.pick("Cancel", "Annulla"), p.ink2).on_press(|s: &mut App| s.tree_menu = None))
+                .child(button("tm-delete", l.pick("Delete", "Elimina"), p.err).on_press(move |s: &mut App| {
                     s.tree_menu = None;
                     s.delete_folder(&f);
                 })),
@@ -485,12 +500,16 @@ fn confirm_delete_folder(v: V, folder: &str, mx: f32, my: f32) -> El {
 /// The note under the pointer while it is dragged to a folder.
 pub fn drag_ghost(v: V) -> El {
     let p = v.p;
+    let l = v.lang();
     let Some(d) = v.s.dragging.as_ref().filter(|d| d.active) else { return el() };
     let [a, b] = theme::menu_shadows();
     let hint = match &d.target {
-        _ if d.pin => "to Pinned".to_string(),
-        Some(t) if t.is_empty() => "to the folder root".to_string(),
-        Some(t) => format!("to {t}/"),
+        _ if d.pin => l.pick("to Pinned", "in In evidenza").to_string(),
+        Some(t) if t.is_empty() => l.pick("to the folder root", "nella cartella principale").to_string(),
+        Some(t) => match l {
+            crate::i18n::Lang::En => format!("to {t}/"),
+            crate::i18n::Lang::It => format!("in {t}/"),
+        },
         None => String::new(),
     };
     let mut r = row()
@@ -516,6 +535,7 @@ pub fn drag_ghost(v: V) -> El {
 fn search_panel(v: V) -> El {
     let p = v.p;
     let s = v.s;
+    let l = v.lang();
     let q = s.query.text.trim().to_string();
     let mut box_ = row()
         .key("search-box")
@@ -538,11 +558,12 @@ fn search_panel(v: V) -> El {
                 .grow(1.0)
                 .min_w(0.0)
                 .color(p.ink)
-                .placeholder("Search notes", theme::hex("#9a9184"))
+                .placeholder(l.pick("Search notes", "Cerca nelle note"), theme::hex("#9a9184"))
                 .caret(p.ink, p.sel)
                 .on_edit(|s: &mut App| &mut s.query),
         );
     if !s.query.text.is_empty() {
+        let clr = l.pick("Clear", "Pulisci");
         box_ = box_.child(
             row()
                 .key("search-clear")
@@ -550,8 +571,8 @@ fn search_panel(v: V) -> El {
                 .center()
                 .radius(5.0)
                 .hover(p.hover)
-                .label("Clear")
-                .help("Clear")
+                .label(clr)
+                .help(clr)
                 .on_press_tx(|s: &mut App, tx| {
                     s.query = rune::TextEdit::new("");
                     tx.focus("search", false);
@@ -562,11 +583,11 @@ fn search_panel(v: V) -> El {
     let results = if q.is_empty() { Vec::new() } else { md::search(s.files(), &q) };
     let total: usize = results.iter().map(|r| r.hits.len()).sum();
     let summary = if q.is_empty() {
-        "Searches every note in this folder".to_string()
+        l.pick("Searches every note in this folder", "Cerca in tutte le note della cartella").to_string()
     } else if results.is_empty() {
-        "No matches".to_string()
+        l.pick("No matches", "Nessun risultato").to_string()
     } else {
-        format!("{total} {} in {} {}", if total == 1 { "match" } else { "matches" }, results.len(), if results.len() == 1 { "note" } else { "notes" })
+        l.search_matches(total, results.len())
     };
     let mut c = col()
         .key("search-panel")
@@ -619,7 +640,12 @@ fn search_panel(v: V) -> El {
             );
         }
         if r.hits.len() > 4 {
-            block = block.child(text(format!("+ {} more", r.hits.len() - 4)).font(mono(11.0, 400.0)).color(p.mute).py(2.0).px(20.0));
+            let more = r.hits.len() - 4;
+            let lbl = match l {
+                crate::i18n::Lang::En => format!("+ {more} more"),
+                crate::i18n::Lang::It => format!("+ altri {more}"),
+            };
+            block = block.child(text(lbl).font(mono(11.0, 400.0)).color(p.mute).py(2.0).px(20.0));
         }
         c = c.child(block);
     }
@@ -638,7 +664,7 @@ fn tags_panel(v: V) -> El {
     let tags = md::tags(v.s.files());
     let mut c = col().key("tags").w_full();
     if tags.is_empty() {
-        return c.child(label("No tags yet. Write #something in a note.", sans(13.0, 400.0), p.mute).py(6.0).px(22.0).wrap());
+        return c.child(label(v.lang().pick("No tags yet. Write #something in a note.", "Nessun tag. Scrivi #qualcosa in una nota."), sans(13.0, 400.0), p.mute).py(6.0).px(22.0).wrap());
     }
     for (tag, n) in tags {
         let t = tag.clone();

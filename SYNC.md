@@ -1,7 +1,7 @@
-# Quire sync format
+# Mark sync format
 
-Quire keeps a notes folder the same on every device through an object store that you own. The
-desktop app and the Android app use the format in this file. A third app that follows it can
+Mark keeps a notes folder the same on every device through an object store that you own. The
+desktop app uses the format in this file. Another app that follows it can
 read and write the same notes.
 
 The reference code is in `desktop/src/sync/`. The tests in `desktop/src/sync/tests.rs` run two
@@ -10,7 +10,7 @@ devices against one bucket.
 ## Remote folder
 
 All objects of one notes folder sit under one key prefix. The default prefix is
-`quire/<folder name>/`. You can change it in the **Remote folder** field. The prefix always ends
+`mark/<folder name>/`. You can change it in the **Remote folder** field. The prefix always ends
 in `/`, unless it is empty.
 
 Each notes folder on a device has its own prefix. Two notes folders with one prefix merge their
@@ -19,9 +19,9 @@ between two devices, give it the same prefix on both.
 
 | Key under the prefix | Content |
 | --- | --- |
-| `.quire/format.json` | Plain JSON. It tells if the notes are encrypted, and holds the key salt. |
-| `.quire/manifest.json` | The manifest as plain JSON, for a folder that is not encrypted. |
-| `.quire/manifest.bin` | The manifest as a sealed blob, for an encrypted folder. |
+| `.mark/format.json` | Plain JSON. It tells if the notes are encrypted, and holds the key salt. |
+| `.mark/manifest.json` | The manifest as plain JSON, for a folder that is not encrypted. |
+| `.mark/manifest.bin` | The manifest as a sealed blob, for an encrypted folder. |
 | `<path>` | The text of one note or the bytes of one image, for a folder that is not encrypted. Example: `Drafts/Plan.md`. |
 | `objects/<name>.bin` | The sealed text of one note or the sealed bytes of one image, for an encrypted folder. |
 
@@ -39,7 +39,7 @@ Files and folders whose names start with `.` do not sync, and neither does `node
   "kdf": "pbkdf2-sha256",
   "iterations": 600000,
   "salt": "<16 random bytes, standard base64>",
-  "check": "<the sealed bytes of the ASCII text quire, standard base64>"
+  "check": "<the sealed bytes of the ASCII text mark, standard base64>"
 }
 ```
 
@@ -72,8 +72,7 @@ writes this file. Every later device reads it first and stops with an error in t
 `folders` has no folders. `pins` lists the pinned notes. A manifest without `pins` comes from a
 version without pins. Such a manifest says nothing about pins, so a device keeps its own pins
 and writes them. `time` is the upload time in milliseconds since 1970. `device` is the
-name of the device that uploaded the file. The desktop app uses the host name. The Android app
-uses the device model.
+name of the device that uploaded the file. The desktop app uses the host name.
 
 ## Encryption
 
@@ -82,7 +81,7 @@ uses the device model.
 2. Use bytes 0 to 31 as the AES-256-GCM key.
 3. Use bytes 32 to 63 as the name key.
 
-A sealed blob is the ASCII bytes `QUIRE1`, then a random 12-byte nonce, then the AES-GCM
+A sealed blob is the ASCII bytes `MARK1`, then a random 12-byte nonce, then the AES-GCM
 ciphertext with its 16-byte tag at the end. There is no associated data.
 
 The object name of a note is `objects/` plus the first 40 hex characters of
@@ -102,7 +101,7 @@ both sides had. Its JSON form is:
 `pins` lists the pins after the last sync. A base without `pins` comes from before pins synced.
 `stamps` is optional. It holds the size, the file time in nanoseconds and the hash of each
 image, so an image that did not change is not read again. The desktop app keeps the base in
-`sync/` in its config folder, which is `~/.config/quire/sync/` on Linux. The base never goes to
+`sync/` in its config folder, which is `~/.config/mark/sync/` on Linux. The base never goes to
 the store.
 
 For each path in the local folder, the manifest or the base, compare the local hash `L`, the
@@ -230,8 +229,7 @@ or a URL that is not valid. Each try signs the request again. Downloads, uploads
 
 ## When a device syncs
 
-- When a notes folder opens. On Android, also when the app comes to the front and when it goes
-  to the background.
+- When a notes folder opens.
 - After a save, a delete, a rename, a move or a new folder, when **When to sync** is **On save**.
   The sync starts 1.5 seconds after the change.
 - Every 5 minutes, when **When to sync** is **Every 5 min**.
@@ -246,22 +244,22 @@ A note can have its own password, apart from the sync passphrase. A locked note 
 `.md` file, and it syncs like any other note. Its text is:
 
 ```text
-%QUIRE-LOCKED-NOTE v1 pbkdf2-sha256 <iterations> <salt, standard base64>
+%MARK-LOCKED-NOTE v1 pbkdf2-sha256 <iterations> <salt, standard base64>
 
-This note is locked with a password. Open it in Quire to read it.
+This note is locked with a password. Open it in Mark to read it.
 
 <the sealed text, standard base64, in lines of 76 characters>
 ```
 
 1. Derive 64 bytes with PBKDF2-HMAC-SHA256 from the password as UTF-8, the salt and the
-   iteration count in the first line. Quire uses 16 random bytes of salt and 600000 iterations.
+   iteration count in the first line. Mark uses 16 random bytes of salt and 600000 iterations.
 2. Use bytes 0 to 31 as the AES-256-GCM key.
-3. The sealed text is a sealed blob, as in "Encryption": `QUIRE1`, a 12-byte nonce, then the
+3. The sealed text is a sealed blob, as in "Encryption": `MARK1`, a 12-byte nonce, then the
    ciphertext of the note text as UTF-8 with its tag.
 
 To read the body, join every line after the notice line, without line breaks. Each save makes a
 new nonce and keeps the salt, so the file changes even when the text does not. A note whose first
-line starts with `%QUIRE-LOCKED-NOTE` and has a version other than `v1` must stay locked.
+line starts with `%MARK-LOCKED-NOTE` and has a version other than `v1` must stay locked.
 
 An app keeps the plain text of a locked note in memory only. Search, the link index and the tag
 list skip locked notes. The password needs at least 8 characters.
@@ -279,19 +277,19 @@ AES-GCM implementation opens both sealed blobs.
 | AES key, hex | `caa4aad92ca0635b01e04707f5fd851b42533044bec2a2ec393e589a2441a652` |
 | Name key, hex | `d86dac01e25c2374f088dcdb35777a514fdffe3c66b5b055cdf2ac23671f52f2` |
 | Object name of `Drafts/Plan.md` | `objects/106404d37208edd67089d2ad1258f2d0385c19fa.bin` |
-| Sealed `# Blåbær`, base64 | `UVVJUkUxyHeerIFLzO6WIrgd6vd6nFBCHkNaN/NGe60nmwng72y4MbVhouA=` |
-| Sealed `quire`, base64 | `UVVJUkUx1R27W/XnzAUMDiCCWoIsHIQv6CJ8Dn8sKqPUlrdkcpwZ` |
+| Sealed `# Blåbær`, base64 | `TUFSSzHId56sgUvM7pYiuB3q93qcUEIeQ1o380Z7rSebCeDvbLgxtWGi4A==` |
+| Sealed `mark`, base64 | `TUFSSzHVHbtb9efMBQwOIIJGljcFc+JGF5RWy3wHdTehwUMl3Q==` |
 | SHA-256 of `# Plan` | `1ee55b7ae632bd99dfea4f2d791ff06b1119975e96d4f822050923e7499f44cb` |
 
 This locked note opens with the password `tiger lily` to the text `# Diary\n\nBlåbær\n`. It
 comes from `cargo test print_locked_note -- --nocapture`:
 
 ```text
-%QUIRE-LOCKED-NOTE v1 pbkdf2-sha256 1000 MDEyMzQ1Njc4OWFiY2RlZg==
+%MARK-LOCKED-NOTE v1 pbkdf2-sha256 1000 MDEyMzQ1Njc4OWFiY2RlZg==
 
-This note is locked with a password. Open it in Quire to read it.
+This note is locked with a password. Open it in Mark to read it.
 
-UVVJUkUxuYsECSutmGY8MVrT44GXP+mqVNaRrkyLtnVcXqlJUQ/+AdtwaCyZUuSDFLdqVw==
+TUFSSzG5iwQJK62YZjwxWtPjgZc/6apU1pGuTIu2dVxeqUlRD/4B23BoLJlS5IMUt2pX
 ```
 
 The AWS documentation example for a GET Object request also applies to SigV4. Its signature is

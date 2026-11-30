@@ -1,4 +1,4 @@
-//! Settings: MCP. `quire mcp --folder <path>` is the stdio server an AI app starts; the HTTP
+//! Settings: MCP. `mark mcp --folder <path>` is the stdio server an AI app starts; the HTTP
 //! transport runs inside this window while it is open.
 
 use rune::{El, col, el, icon, row, text};
@@ -15,13 +15,13 @@ pub fn config_json(v: V) -> String {
     let s = v.s;
     let m = &s.settings().mcp;
     let path = s.vault.as_ref().map_or_else(String::new, |x| x.path.to_string_lossy().into_owned());
-    let exe = std::env::current_exe().ok().map_or_else(|| "quire".to_string(), |p| p.to_string_lossy().into_owned());
+    let exe = std::env::current_exe().ok().map_or_else(|| "mark".to_string(), |p| p.to_string_lossy().into_owned());
     let server = if m.transport == "http" {
         serde_json::json!({ "url": url(v), "headers": { "Authorization": format!("Bearer {}", m.token) } })
     } else {
         serde_json::json!({ "command": exe, "args": ["mcp", "--folder", path] })
     };
-    serde_json::to_string_pretty(&serde_json::json!({ "mcpServers": { "quire": server } })).unwrap_or_default()
+    serde_json::to_string_pretty(&serde_json::json!({ "mcpServers": { "mark": server } })).unwrap_or_default()
 }
 
 fn url(v: V) -> String {
@@ -31,13 +31,18 @@ fn url(v: V) -> String {
 pub fn mcp(v: V) -> El {
     let p = v.p;
     let s = v.s;
+    let l = v.lang();
     let m = &s.settings().mcp;
+    let mcp_lbl = l.pick("MCP server", "Server MCP");
     let mut c = col().key("mcp-set").w_full().child(row_(
         v,
         "mcp-on",
-        "MCP server",
-        Some(&crate::md::pretty("Lets AI apps that speak the Model Context Protocol, such as Claude Desktop or Cursor, work with the notes in this folder.")),
-        switch(p, "mcp-switch", m.enabled, "MCP server", |s, _| {
+        mcp_lbl,
+        Some(&crate::md::pretty(l.pick(
+            "Lets AI apps that speak the Model Context Protocol, such as Claude Desktop or Cursor, work with the notes in this folder.",
+            "Consente alle app IA che usano il Model Context Protocol, come Claude Desktop o Cursor, di lavorare con le note di questa cartella.",
+        ))),
+        switch(p, "mcp-switch", m.enabled, mcp_lbl, |s, _| {
             let e = s.settings().mcp.enabled;
             s.settings_mut().mcp.enabled = !e;
         }),
@@ -46,12 +51,15 @@ pub fn mcp(v: V) -> El {
         return c;
     }
     let http = m.transport == "http";
-    let tr = |id: &'static str, l: &str| seg(l, m.transport == id, move |s, _| s.settings_mut().mcp.transport = id.into());
+    let tr = |id: &'static str, lbl: &str| seg(lbl, m.transport == id, move |s, _| s.settings_mut().mcp.transport = id.into());
     c = c.child(row_(
         v,
         "transport",
-        "Transport",
-        Some("With stdio, the AI app starts Quire's helper itself. HTTP serves a local endpoint on this computer."),
+        l.pick("Transport", "Trasporto"),
+        Some(l.pick(
+            "With stdio, the AI app starts Mark's helper itself. HTTP serves a local endpoint on this computer.",
+            "Con stdio, l'app IA avvia direttamente l'helper di Mark. HTTP espone un endpoint locale su questo computer.",
+        )),
         settings_seg_mono(p, "tr-seg", vec![tr("stdio", "stdio"), tr("http", "HTTP")]),
     ));
     if http {
@@ -67,12 +75,12 @@ pub fn mcp(v: V) -> El {
                     .key("http-top")
                     .w_full()
                     .gap(12.0)
-                    .child(col().key("port").w(110.0).gap(6.0).child(label("Port", sans(12.5, 500.0), p.ink2)).child(text_box(v, "mcp-port", port, "", false, false, f32::INFINITY, |s, t| {
+                    .child(col().key("port").w(110.0).gap(6.0).child(label(l.pick("Port", "Porta"), sans(12.5, 500.0), p.ink2)).child(text_box(v, "mcp-port", port, "", false, false, f32::INFINITY, |s, t| {
                         let digits: String = t.chars().filter(|c| c.is_ascii_digit()).take(5).collect();
                         s.settings_mut().mcp.port = digits;
                     })))
                     .child(
-                        col().key("addr").grow(1.0).min_w(0.0).gap(6.0).child(label("Address", sans(12.5, 500.0), p.ink2)).child(
+                        col().key("addr").grow(1.0).min_w(0.0).gap(6.0).child(label(l.pick("Address", "Indirizzo"), sans(12.5, 500.0), p.ink2)).child(
                             row().key("addr-box").h(32.0).w_full().px(10.0).center_y().radius(7.0).fill(p.code).child(text(url(v)).font(mono(12.0, 400.0)).color(p.ink2).truncate().shrink().min_w(0.0)),
                         ),
                     ),
@@ -88,8 +96,8 @@ pub fn mcp(v: V) -> El {
                             .w_full()
                             .gap(8.0)
                             .justify_between()
-                            .child(label("Access token", sans(12.5, 500.0), p.ink2))
-                            .child(label("sent as a Bearer header", sans(11.5, 400.0), p.mute).mt(super::baseline_shift(sans(12.5, 500.0), sans(11.5, 400.0)))),
+                            .child(label(l.pick("Access token", "Token di accesso"), sans(12.5, 500.0), p.ink2))
+                            .child(label(l.pick("sent as a Bearer header", "inviato come header Bearer"), sans(11.5, 400.0), p.mute).mt(super::baseline_shift(sans(12.5, 500.0), sans(11.5, 400.0)))),
                     )
                     .child(
                         row()
@@ -97,7 +105,7 @@ pub fn mcp(v: V) -> El {
                             .w_full()
                             .gap(8.0)
                             .child(token_box(v, &token))
-                            .child(outline_button(p, "regen", "Regenerate", 32.0, |s, _| {
+                            .child(outline_button(p, "regen", l.pick("Regenerate", "Rigenera"), 32.0, |s, _| {
                                 s.settings_mut().mcp.token = new_token();
                                 s.fields.remove("mcp-token");
                             })),
@@ -105,8 +113,14 @@ pub fn mcp(v: V) -> El {
             );
         c = c.child(grid);
     }
-    let access = |id: &'static str, l: &str| seg(l, (if m.access == "write" { "write" } else { "read" }) == id, move |s, _| s.settings_mut().mcp.access = id.into());
-    c = c.child(row_(v, "access", "Access", Some("Read only turns off every tool that changes files."), settings_seg(p, "access-seg", vec![access("read", "Read only"), access("write", "Read & write")])));
+    let access = |id: &'static str, lbl: &str| seg(lbl, (if m.access == "write" { "write" } else { "read" }) == id, move |s, _| s.settings_mut().mcp.access = id.into());
+    c = c.child(row_(
+        v,
+        "access",
+        l.pick("Access", "Accesso"),
+        Some(l.pick("Read only turns off every tool that changes files.", "Sola lettura disattiva tutti gli strumenti che modificano file.")),
+        settings_seg(p, "access-seg", vec![access("read", l.pick("Read only", "Sola lettura")), access("write", l.pick("Read & write", "Lettura e scrittura"))]),
+    ));
 
     let ro = m.access != "write";
     let mut tools = col().key("tools").w_full().mt(8.0);
@@ -139,17 +153,17 @@ pub fn mcp(v: V) -> El {
             })
             .child(bx)
             .child(label(id, mono(12.5, 400.0), p.ink).w(128.0))
-            .child(text(desc).font(sans(12.5, 400.0)).color(p.ink2).grow(1.0).shrink().min_w(0.0).truncate());
+            .child(text(l.mcp_tool_desc(id, desc)).font(sans(12.5, 400.0)).color(p.ink2).grow(1.0).shrink().min_w(0.0).truncate());
         if write {
-            r = r.child(super::widgets::padded("writes", mono(10.5, 400.0), p.acc, 6.0, 2.0, 0.0).radius(4.0).fill(p.soft));
+            r = r.child(super::widgets::padded(l.pick("writes", "scrive"), mono(10.5, 400.0), p.acc, 6.0, 2.0, 0.0).radius(4.0).fill(p.soft));
         }
         tools = tools.child(r);
     }
-    c = c.child(block(v, "tools-block", "Tools", Some("What connected apps are allowed to call.")).pb(10.0).child(tools));
+    c = c.child(block(v, "tools-block", l.pick("Tools", "Strumenti"), Some(l.pick("What connected apps are allowed to call.", "Operazioni consentite alle app connesse."))).pb(10.0).child(tools));
 
     let hidden = &m.hidden;
     let mut folders = row().key("mcp-folders").w_full().flex_wrap().gap(6.0).mt(12.0);
-    let mut list = vec![(String::new(), "root notes".to_string())];
+    let mut list = vec![(String::new(), l.pick("root notes", "note principali").to_string())];
     list.extend(s.folder_list().into_iter().map(|f| (f.clone(), format!("{f}/"))));
     for (i, (val, lbl)) in list.into_iter().enumerate() {
         let on = !hidden.contains(&val);
@@ -181,14 +195,15 @@ pub fn mcp(v: V) -> El {
                 }),
         );
     }
-    c = c.child(block(v, "visible", "Folders apps can see", Some("Hidden folders don't show up in listings or search results.")).child(folders));
+    c = c.child(block(v, "visible", l.pick("Folders apps can see", "Cartelle visibili alle app"), Some(l.pick("Hidden folders don't show up in listings or search results.", "Le cartelle nascoste non appaiono negli elenchi o nei risultati di ricerca."))).child(folders));
     if !ro {
+        let confirm_lbl = l.pick("Ask before changes", "Chiedi conferma prima delle modifiche");
         c = c.child(row_(
             v,
             "confirm",
-            "Ask before changes",
-            Some("Quire shows the change and waits for you to approve it."),
-            switch(p, "confirm-switch", m.confirm, "Ask before changes", |s, _| {
+            confirm_lbl,
+            Some(l.pick("Mark shows the change and waits for you to approve it.", "Mark mostra la modifica e attende la tua approvazione.")),
+            switch(p, "confirm-switch", m.confirm, confirm_lbl, |s, _| {
                 let e = s.settings().mcp.confirm;
                 s.settings_mut().mcp.confirm = !e;
             }),
@@ -199,10 +214,16 @@ pub fn mcp(v: V) -> El {
     let status = if http {
         match &s.mcp_http_error {
             Some(e) => e.clone(),
-            None => format!("ready on 127.0.0.1:{} · {n_on} {} · waiting for a client", m.port, if n_on == 1 { "tool" } else { "tools" }),
+            None => match l {
+                crate::i18n::Lang::En => format!("ready on 127.0.0.1:{} · {n_on} {} · waiting for a client", m.port, if n_on == 1 { "tool" } else { "tools" }),
+                crate::i18n::Lang::It => format!("pronto su 127.0.0.1:{} · {n_on} {} · in attesa di un client", m.port, if n_on == 1 { "strumento" } else { "strumenti" }),
+            },
         }
     } else {
-        format!("ready on stdio · {n_on} {} · waiting for a client", if n_on == 1 { "tool" } else { "tools" })
+        match l {
+            crate::i18n::Lang::En => format!("ready on stdio · {n_on} {} · waiting for a client", if n_on == 1 { "tool" } else { "tools" }),
+            crate::i18n::Lang::It => format!("pronto su stdio · {n_on} {} · in attesa di un client", if n_on == 1 { "strumento" } else { "strumenti" }),
+        }
     };
     let cfg_copy = cfg.clone();
     c.child(
@@ -220,8 +241,14 @@ pub fn mcp(v: V) -> El {
                     .gap(12.0)
                     .center_y()
                     .justify_between()
-                    .child(col().key("text").min_w(0.0).child(label("Client configuration", sans(14.0, 500.0), p.ink)).child(super::settings::desc_text(v, "Paste this into the AI app's MCP settings.")))
-                    .child(outline_button(p, "copy", if copied { "Copied" } else { "Copy" }, 30.0, move |s, tx| {
+                    .child(
+                        col()
+                            .key("text")
+                            .min_w(0.0)
+                            .child(label(l.pick("Client configuration", "Configurazione client"), sans(14.0, 500.0), p.ink))
+                            .child(super::settings::desc_text(v, l.pick("Paste this into the AI app's MCP settings.", "Incolla questo nelle impostazioni MCP dell'app IA."))),
+                    )
+                    .child(outline_button(p, "copy", if copied { l.pick("Copied", "Copiato") } else { l.pick("Copy", "Copia") }, 30.0, move |s, tx| {
                         tx.copy(cfg_copy.clone());
                         s.mcp_copied = true;
                         tx.wake_after(std::time::Duration::from_millis(1600));
@@ -244,6 +271,7 @@ pub fn mcp(v: V) -> El {
 fn token_box(v: V, token: &str) -> El {
     let p = v.p;
     let s = v.s;
+    let l = v.lang();
     let revealed = s.reveal.contains("mcp-token");
     let shown = if revealed { token.to_string() } else { "•".repeat(token.chars().count()) };
     row()
@@ -273,6 +301,6 @@ fn token_box(v: V, token: &str) -> El {
                         s.reveal.insert("mcp-token".into());
                     }
                 })
-                .child(label(if revealed { "hide" } else { "show" }, mono(11.0, 400.0), p.mute).group_color(p.ink)),
+                .child(label(if revealed { l.pick("hide", "nascondi") } else { l.pick("show", "mostra") }, mono(11.0, 400.0), p.mute).group_color(p.ink)),
         )
 }

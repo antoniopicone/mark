@@ -26,7 +26,15 @@ pub fn k(keys: &[&str]) -> String {
 }
 
 pub fn mod_click() -> String {
-    format!("{}-click", if is_mac() { "⌘" } else { "Ctrl" })
+    mod_click_lang(crate::i18n::Lang::En)
+}
+
+pub fn mod_click_lang(lang: crate::i18n::Lang) -> String {
+    let key = if is_mac() { "⌘" } else { "Ctrl" };
+    match lang {
+        crate::i18n::Lang::En => format!("{key}-click"),
+        crate::i18n::Lang::It => format!("{key}-clic"),
+    }
 }
 
 /// The window's shortcuts (`AppSpec::on_key`). Keys reach this when the focused control
@@ -50,6 +58,7 @@ pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         ('b', false) => s.format(crate::format::Fmt::Bold, tx),
         ('i', false) => s.format(crate::format::Fmt::Italic, tx),
         ('k', false) => s.format(crate::format::Fmt::Link, tx),
+        ('m', true) => s.format(crate::format::Fmt::Math, tx),
         ('i', true) => s.pick_image(tx),
         ('o', false) => s.open_palette(crate::app::PalMode::Files, tx),
         ('p', false) => s.open_palette(crate::app::PalMode::Commands, tx),

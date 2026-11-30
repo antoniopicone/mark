@@ -19,10 +19,10 @@ pub enum Kind {
 
 impl Kind {
     /// The button's tooltip.
-    pub fn help(self) -> &'static str {
+    pub fn help(self, lang: crate::i18n::Lang) -> &'static str {
         match self {
-            Kind::Mac => "Dictate",
-            Kind::Omarchy => "Dictate. Select again to stop.",
+            Kind::Mac => lang.pick("Dictate", "Dettatura"),
+            Kind::Omarchy => lang.pick("Dictate. Select again to stop.", "Dettatura. Seleziona di nuovo per fermare."),
         }
     }
 }

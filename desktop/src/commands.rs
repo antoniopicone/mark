@@ -19,66 +19,91 @@ fn cmd(label: impl Into<String>, keys: &'static [&'static str], run: Run) -> Cmd
 }
 
 pub fn commands(s: &App, dark: bool) -> Vec<Cmd> {
+    let l = s.lang();
     let has = s.active.is_some();
     let mut v = vec![
-        cmd("New note", &["Mod", "N"], |s, tx| s.new_note(None, tx)),
-        cmd("New folder", &[], |s, tx| s.start_new_folder("", tx)),
-        cmd("Open today's journal entry", &[], |s, tx| s.open_today(tx)),
-        cmd("Open quick switcher", &["Mod", "O"], |s, tx| s.open_palette(PalMode::Files, tx)),
+        cmd(l.pick("New note", "Nuova nota"), &["Mod", "N"], |s, tx| s.new_note(None, tx)),
+        cmd(l.pick("New folder", "Nuova cartella"), &[], |s, tx| s.start_new_folder("", tx)),
+        cmd(l.pick("Open today's journal entry", "Apri il diario di oggi"), &[], |s, tx| s.open_today(tx)),
+        cmd(l.pick("Open quick switcher", "Apri selettore rapido"), &["Mod", "O"], |s, tx| s.open_palette(PalMode::Files, tx)),
     ];
     if has {
-        let label = if s.mode == Mode::Source { "Show preview" } else { "Show source" };
+        let label = if s.mode == Mode::Source {
+            l.pick("Show preview", "Mostra anteprima")
+        } else {
+            l.pick("Show source", "Mostra sorgente")
+        };
         v.push(cmd(label, &["Mod", "E"], |s, tx| s.toggle_mode(tx)));
     }
-    v.push(cmd("Search all notes", &["Mod", "Shift", "F"], |s, tx| s.open_search(tx)));
+    v.push(cmd(l.pick("Search all notes", "Cerca in tutte le note"), &["Mod", "Shift", "F"], |s, tx| s.open_search(tx)));
     if has {
-        let label = if s.focus { "Leave focus mode" } else { "Enter focus mode" };
+        let label = if s.focus {
+            l.pick("Leave focus mode", "Esci dalla modalità concentrazione")
+        } else {
+            l.pick("Enter focus mode", "Attiva modalità concentrazione")
+        };
         v.push(cmd(label, &["Mod", "."], |s, tx| s.toggle_focus(tx)));
     }
-    let left = if s.persist.left_open { "Hide sidebar" } else { "Show sidebar" };
+    let left = if s.persist.left_open {
+        l.pick("Hide sidebar", "Nascondi barra laterale")
+    } else {
+        l.pick("Show sidebar", "Mostra barra laterale")
+    };
     v.push(cmd(left, &["Mod", "\\"], |s, _| s.toggle_left()));
-    let right = if s.persist.right_open { "Hide outline" } else { "Show outline" };
+    let right = if s.persist.right_open {
+        l.pick("Hide outline", "Nascondi struttura")
+    } else {
+        l.pick("Show outline", "Mostra struttura")
+    };
     v.push(cmd(right, &[], |s, _| s.toggle_right()));
     if dark {
-        v.push(cmd("Use light theme", &[], |s, _| s.set_theme("light")));
+        v.push(cmd(l.pick("Use light theme", "Usa tema chiaro"), &[], |s, _| s.set_theme("light")));
     } else {
-        v.push(cmd("Use dark theme", &[], |s, _| s.set_theme("dark")));
+        v.push(cmd(l.pick("Use dark theme", "Usa tema scuro"), &[], |s, _| s.set_theme("dark")));
     }
     if has {
-        v.push(cmd("Rename note", &[], |s, tx| s.start_rename(tx)));
-        let label = if s.active.as_deref().is_some_and(|a| s.is_pinned(a)) { "Unpin note" } else { "Pin note" };
+        v.push(cmd(l.pick("Rename note", "Rinomina nota"), &[], |s, tx| s.start_rename(tx)));
+        let label = if s.active.as_deref().is_some_and(|a| s.is_pinned(a)) {
+            l.pick("Unpin note", "Rimuovi nota in evidenza")
+        } else {
+            l.pick("Pin note", "Metti nota in evidenza")
+        };
         v.push(cmd(label, &[], |s, _| {
             if let Some(a) = s.active.clone() {
                 s.toggle_pin(&a);
             }
         }));
-        v.push(cmd("Delete note", &[], |s, _| s.delete_note()));
-        v.push(cmd("Close tab", &[], |s, _| {
+        v.push(cmd(l.pick("Delete note", "Elimina nota"), &[], |s, _| s.delete_note()));
+        v.push(cmd(l.pick("Close tab", "Chiudi scheda"), &[], |s, _| {
             if let Some(a) = s.active.clone() {
                 s.close_tab(&a);
             }
         }));
     }
+    if s.sync_held() && s.settings().sync.provider != "none" {
+        v.push(cmd(l.pick("Sync this folder", "Sincronizza questa cartella"), &[], |s, _| s.allow_sync()));
+    }
     if s.sync_ready() {
-        v.push(cmd("Sync now", &[], |s, _| s.sync_now()));
+        v.push(cmd(l.pick("Sync now", "Sincronizza ora"), &[], |s, _| s.sync_now()));
     }
     if s.active.is_some() {
-        v.push(cmd("Insert image…", &["Mod", "Shift", "I"], |s, tx| s.pick_image(tx)));
+        v.push(cmd(l.pick("Insert LaTeX math", "Inserisci formula LaTeX"), &["Mod", "Shift", "M"], |s, tx| s.format(crate::format::Fmt::Math, tx)));
+        v.push(cmd(l.pick("Insert image…", "Inserisci immagine…"), &["Mod", "Shift", "I"], |s, tx| s.pick_image(tx)));
     }
     if let Some(a) = s.active.as_deref() {
         if s.note_unlocked(a) {
-            v.push(cmd("Lock note now", &[], |s, _| s.relock()));
-            v.push(cmd("Remove password", &[], |s, tx| s.remove_password(tx)));
+            v.push(cmd(l.pick("Lock note now", "Blocca nota ora"), &[], |s, _| s.relock()));
+            v.push(cmd(l.pick("Remove password", "Rimuovi password"), &[], |s, tx| s.remove_password(tx)));
         } else if !s.note_locked(a) {
-            v.push(cmd("Lock note with a password…", &[], |s, tx| s.ask_lock(tx)));
+            v.push(cmd(l.pick("Lock note with a password…", "Blocca nota con password…"), &[], |s, tx| s.ask_lock(tx)));
         }
     }
-    v.push(cmd("Open settings", &["Mod", ","], |s, _| s.open_settings()));
+    v.push(cmd(l.pick("Open settings", "Apri impostazioni"), &["Mod", ","], |s, _| s.open_settings()));
     if !cfg!(target_os = "macos") {
-        v.push(cmd("Quit", &["Mod", "Q"], |s, tx| s.quit(tx)));
+        v.push(cmd(l.pick("Quit", "Esci"), &["Mod", "Q"], |s, tx| s.quit(tx)));
     }
-    v.push(cmd("Switch folder…", &[], |s, tx| s.go_welcome(tx)));
-    v.push(cmd("Restore sample notes", &[], |s, tx| s.reset_sample(tx)));
+    v.push(cmd(l.pick("Switch folder…", "Cambia cartella…"), &[], |s, tx| s.go_welcome(tx)));
+    v.push(cmd(l.pick("Restore sample notes", "Ripristina note di esempio"), &[], |s, tx| s.reset_sample(tx)));
     v
 }
 
@@ -149,7 +174,12 @@ pub fn pal_data(s: &App, dark: bool) -> Option<PalData> {
             items.push(Item { segs: segs(md::base(&x), &idx), sub: md::dir(&x).to_string(), action: Action::Open(x) });
         }
         if !q.is_empty() && !files.keys().any(|x| md::base(x).to_lowercase() == q.to_lowercase()) {
-            items.push(Item { segs: vec![(format!("Create note “{q}”"), false)], sub: "new".into(), action: Action::Create(q.to_string()) });
+            let l = s.lang();
+            let create = match l {
+                crate::i18n::Lang::En => format!("Create note “{q}”"),
+                crate::i18n::Lang::It => format!("Crea nota «{q}»"),
+            };
+            items.push(Item { segs: vec![(create, false)], sub: l.pick("new", "nuova").into(), action: Action::Create(q.to_string()) });
         }
     } else {
         let cmds = commands(s, dark);

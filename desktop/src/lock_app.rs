@@ -52,7 +52,11 @@ impl App {
             Err(_) => {
                 self.unlocked.remove(rel);
                 self.edits.remove(rel);
-                self.notice = Some(format!("{} has another password now. Unlock it again.", crate::md::base(rel)));
+                let name = crate::md::base(rel);
+                self.notice = Some(match self.lang() {
+                    crate::i18n::Lang::En => format!("{name} has another password now. Unlock it again."),
+                    crate::i18n::Lang::It => format!("{name} ora ha un'altra password. Sbloccala di nuovo."),
+                });
             }
         }
     }
@@ -78,11 +82,15 @@ impl App {
         let pass = self.fields.get("lock-pass").map(|e| e.text.clone()).unwrap_or_default();
         let repeat = self.fields.get("lock-repeat").map(|e| e.text.clone()).unwrap_or_default();
         if pass.chars().count() < lock::MIN_PASSWORD {
-            self.lock_dialog = Some(format!("The password needs at least {} characters.", lock::MIN_PASSWORD));
+            let min = lock::MIN_PASSWORD;
+            self.lock_dialog = Some(match self.lang() {
+                crate::i18n::Lang::En => format!("The password needs at least {min} characters."),
+                crate::i18n::Lang::It => format!("La password deve avere almeno {min} caratteri."),
+            });
             return;
         }
         if pass != repeat {
-            self.lock_dialog = Some("The two passwords are not the same.".into());
+            self.lock_dialog = Some(self.lang().pick("The two passwords are not the same.", "Le due password non coincidono.").into());
             return;
         }
         let Some(a) = self.active.clone() else { return };
@@ -125,7 +133,7 @@ impl App {
                 self.rebuild_names_pub();
                 self.focus_editor(tx);
             }
-            Err(e) => self.unlock_error = Some(e),
+            Err(e) => self.unlock_error = Some(self.lang().lock_error(e)),
         }
     }
 

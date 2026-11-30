@@ -149,8 +149,13 @@ fn shows_toolbar(v: V) -> bool {
 fn lock_button(v: V) -> El {
     use super::widgets::LOCK;
     let p = v.p;
+    let l = v.lang();
     let open = v.s.active.as_deref().is_some_and(|a| v.s.note_unlocked(a));
-    let help = if open { "Lock now. The note needs its password again." } else { "Lock with a password" };
+    let help = if open {
+        l.pick("Lock now. The note needs its password again.", "Blocca ora. La nota richiederà di nuovo la password.")
+    } else {
+        l.pick("Lock with a password", "Blocca con una password")
+    };
     row()
         .key("fmt-lock")
         .size(28.0, 28.0)
@@ -170,8 +175,13 @@ fn lock_button(v: V) -> El {
 fn pin_button(v: V) -> El {
     use super::widgets::PIN;
     let p = v.p;
+    let l = v.lang();
     let on = v.s.active.as_deref().is_some_and(|a| v.s.is_pinned(a));
-    let help = if on { "Unpin" } else { "Pin to the top of the tree" };
+    let help = if on {
+        l.pick("Unpin", "Rimuovi in evidenza")
+    } else {
+        l.pick("Pin to the top of the tree", "Metti in evidenza in cima")
+    };
     row()
         .key("fmt-pin")
         .size(28.0, 28.0)
@@ -199,9 +209,10 @@ fn toolbar_dock(v: V) -> El {
 /// The formatting toolbar: a pill that floats over the bottom of the note. The note scrolls
 /// under it.
 fn toolbar(v: V) -> El {
-    use super::widgets::{BOLD, BULLETS, CODE, HEADING, IMAGE, ITALIC, LINK, MIC, NUMBERS, QUOTE, STRIKE, TASK, WIKI, icon_button};
+    use super::widgets::{BOLD, BULLETS, CODE, HEADING, IMAGE, ITALIC, LINK, MATH, MIC, NUMBERS, QUOTE, STRIKE, TASK, WIKI, icon_button};
     use crate::format::Fmt;
     let p = v.p;
+    let l = v.lang();
     let k = crate::keys::k;
     let btn = |key: &str, glyph: &'static rune::Icon, help: String, f: Fmt| icon_button(p, key, glyph, 16.0, &help).on_press_tx(move |s: &mut App, tx| s.format(f, tx));
     let sep = |key: &str| el().key(key).w(1.0).h(16.0).mx(5.0).fill(p.line);
@@ -223,25 +234,26 @@ fn toolbar(v: V) -> El {
         // the caret to the end of the note.
         .on_press(|_: &mut App| {})
         .role("toolbar")
-        .label("Formatting")
-        .child(btn("fmt-bold", &BOLD, format!("Bold ({})", k(&["Mod", "B"])), Fmt::Bold))
-        .child(btn("fmt-italic", &ITALIC, format!("Italic ({})", k(&["Mod", "I"])), Fmt::Italic))
-        .child(btn("fmt-strike", &STRIKE, "Strikethrough".into(), Fmt::Strike))
-        .child(btn("fmt-heading", &HEADING, "Heading".into(), Fmt::Heading))
+        .label(l.pick("Formatting", "Formattazione"))
+        .child(btn("fmt-bold", &BOLD, format!("{} ({})", l.pick("Bold", "Grassetto"), k(&["Mod", "B"])), Fmt::Bold))
+        .child(btn("fmt-italic", &ITALIC, format!("{} ({})", l.pick("Italic", "Corsivo"), k(&["Mod", "I"])), Fmt::Italic))
+        .child(btn("fmt-strike", &STRIKE, l.pick("Strikethrough", "Barrato").into(), Fmt::Strike))
+        .child(btn("fmt-heading", &HEADING, l.pick("Heading", "Titolo").into(), Fmt::Heading))
         .child(sep("sep-1"))
-        .child(btn("fmt-link", &LINK, format!("Link ({})", k(&["Mod", "K"])), Fmt::Link))
-        .child(btn("fmt-wiki", &WIKI, "Note link".into(), Fmt::Wiki))
+        .child(btn("fmt-link", &LINK, format!("{} ({})", l.pick("Link", "Link"), k(&["Mod", "K"])), Fmt::Link))
+        .child(btn("fmt-wiki", &WIKI, l.pick("Note link", "Link a nota").into(), Fmt::Wiki))
         .child(sep("sep-2"))
-        .child(btn("fmt-bullets", &BULLETS, "Bulleted list".into(), Fmt::Bullet))
-        .child(btn("fmt-numbers", &NUMBERS, "Numbered list".into(), Fmt::Number))
-        .child(btn("fmt-task", &TASK, "Task".into(), Fmt::Task))
-        .child(btn("fmt-quote", &QUOTE, "Quote".into(), Fmt::Quote))
-        .child(btn("fmt-code", &CODE, "Code".into(), Fmt::Code))
+        .child(btn("fmt-bullets", &BULLETS, l.pick("Bulleted list", "Elenco puntato").into(), Fmt::Bullet))
+        .child(btn("fmt-numbers", &NUMBERS, l.pick("Numbered list", "Elenco numerato").into(), Fmt::Number))
+        .child(btn("fmt-task", &TASK, l.pick("Task", "Attività").into(), Fmt::Task))
+        .child(btn("fmt-quote", &QUOTE, l.pick("Quote", "Citazione").into(), Fmt::Quote))
+        .child(btn("fmt-code", &CODE, l.pick("Code", "Codice").into(), Fmt::Code))
+        .child(btn("fmt-math", &MATH, format!("{} ({})", l.pick("LaTeX math", "Formula LaTeX"), k(&["Mod", "Shift", "M"])), Fmt::Math))
         .child(sep("sep-3"))
-        .child(icon_button(p, "fmt-image", &IMAGE, 16.0, &format!("Insert an image ({})", k(&["Mod", "Shift", "I"]))).on_press_tx(|s: &mut App, tx| s.pick_image(tx)));
+        .child(icon_button(p, "fmt-image", &IMAGE, 16.0, &format!("{} ({})", l.pick("Insert an image", "Inserisci un'immagine"), k(&["Mod", "Shift", "I"]))).on_press_tx(|s: &mut App, tx| s.pick_image(tx)));
     // Only macOS and Omarchy have dictation that the button can start.
     let bar = match v.s.dictation.kind {
-        Some(kind) => bar.child(icon_button(p, "fmt-dictate", &MIC, 16.0, kind.help()).on_press_tx(|s: &mut App, tx| s.dictate(tx))),
+        Some(kind) => bar.child(icon_button(p, "fmt-dictate", &MIC, 16.0, kind.help(l)).on_press_tx(|s: &mut App, tx| s.dictate(tx))),
         None => bar,
     };
     bar.child(sep("sep-4")).child(pin_button(v)).child(lock_button(v))
@@ -267,8 +279,8 @@ fn crumb(v: V) -> El {
                 .radius(5.0)
                 .hover(p.hover)
                 .role("button")
-                .label("Rename note")
-                .help("Rename note")
+                .label(v.lang().pick("Rename note", "Rinomina nota"))
+                .help(v.lang().pick("Rename note", "Rinomina nota"))
                 .cursor(rune::Cursor::Text)
                 .on_press_tx(|s: &mut App, tx| s.start_rename(tx))
                 .child(label(md::base(&active), style, p.ink2))
@@ -317,21 +329,39 @@ fn source(v: V) -> El {
 
     let mut mirror = col().key("hl").w_full().a11y_hidden();
     let mut fence = false;
+    let mut math_fence = false;
     // Each line is cached: typing inside a line builds only that line again.
     let theme_id = (v.dark, s.settings().font.clone(), s.settings().size, s.names_gen);
     // A line is a table row only with the lines around it, so the table parts come first.
     let tables = md::table_lines(doc);
     for (i, ln) in doc.split('\n').enumerate() {
-        let is_f = md::is_fence(ln);
+        let is_f = !math_fence && md::is_fence(ln);
         let in_code = is_f || fence;
+        let is_mf = !in_code && md::is_math_fence(ln);
+        let single_math = !in_code && !math_fence && md::single_line_math_block(ln).is_some();
+        let in_math = !in_code && (is_mf || math_fence || single_math);
         let opacity = dim.map(|(a, b)| if i < a || i > b { 0.28f32 } else { 1.0 });
         let table = tables.get(i).copied().flatten();
-        let version = (ln, in_code, is_f, table, opacity.map(f32::to_bits), &theme_id);
+        let version = (ln, in_code, is_f, in_math, is_mf, single_math, table, opacity.map(f32::to_bits), &theme_id);
         let names = &s.names;
         mirror = mirror.child(rune::memo(format!("ln-{i}"), version, || {
             let mut line_el;
             if in_code {
                 let spans = if is_f { vec![Span { color: Some(p.mark), ..Span::new(0, ln.len()) }] } else { Vec::new() };
+                line_el = rich(if ln.is_empty() { " ".to_string() } else { ln.to_string() }, spans).fill(p.code).color(p.ink2);
+            } else if in_math {
+                let mut spans = Vec::new();
+                if is_mf {
+                    spans.push(Span { color: Some(p.mark), ..Span::new(0, ln.len()) });
+                } else if single_math {
+                    let a = ln.find("$$").unwrap_or(0);
+                    let b = ln.rfind("$$").unwrap_or(ln.len());
+                    spans.push(Span { color: Some(p.mark), ..Span::new(a, a + 2) });
+                    hl_math_inner(p, &ln[a + 2..b], a + 2, None, &mut spans);
+                    spans.push(Span { color: Some(p.mark), ..Span::new(b, b + 2) });
+                } else {
+                    hl_math_inner(p, ln, 0, None, &mut spans);
+                }
                 line_el = rich(if ln.is_empty() { " ".to_string() } else { ln.to_string() }, spans).fill(p.code).color(p.ink2);
             } else {
                 let (spans, strikes) = match table {
@@ -352,17 +382,21 @@ fn source(v: V) -> El {
         if is_f {
             fence = !fence;
         }
+        if is_mf {
+            math_fence = !math_fence;
+        }
     }
 
     let empty = TextEdit::new("");
+    let l = v.lang();
     let input = text_input(edit.unwrap_or(&empty), style)
         .key("editor")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .color(Color::TRANSPARENT)
         .caret(p.acc, p.sel_editor)
-        .placeholder("Start writing…", theme::hex("#9a9184"))
+        .placeholder(l.pick("Start writing…", "Inizia a scrivere…"), theme::hex("#9a9184"))
         .spellcheck(s.settings().spellcheck)
-        .label("Note")
+        .label(l.pick("Note", "Nota"))
         .on_edit(|s: &mut App| s.cur_edit())
         .on_input_change(|s: &mut App, tx: &mut Tx| {
             s.after_edit();
@@ -422,6 +456,21 @@ pub fn follow_link_at_caret(s: &mut App, tx: &mut Tx) {
     }
 }
 
+/// Keeps the caret's line in view: centred in focus/typewriter mode, or revealed above the
+/// floating toolbar otherwise.
+fn reveal_caret_line(s: &mut App, tx: &mut Tx) {
+    let text = s.active_text().to_string();
+    let caret = s.cur_edit().focus.min(text.len());
+    let (line, _) = md::line_col(&text, caret);
+    if s.focus && s.settings().typewriter {
+        let lh = s.settings().size as f32 * 1.75;
+        let vh = s.view_h.get();
+        tx.scroll_key_to(format!("ln-{line}"), (vh * 0.42 - lh / 2.0).max(0.0));
+    } else {
+        tx.scroll_into_view_in("hl", format!("ln-{line}"));
+    }
+}
+
 fn on_editor_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     // A caret move that follows a key is not a click (see `App::check_link_click`).
     s.key_moved = true;
@@ -430,6 +479,7 @@ fn on_editor_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         // The field would keep Escape, so focus mode and open menus take it here.
         Key::Escape => s.escape(tx),
         Key::Command(c) if (*c == 'b' || *c == 'i') && !m.shift && !m.alt => {
+            tx.instant();
             let mk = if *c == 'b' { "**" } else { "*" };
             let e = s.cur_edit();
             let (a, b) = (e.anchor.min(e.focus), e.anchor.max(e.focus));
@@ -445,12 +495,14 @@ fn on_editor_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         Key::Tab if !m.cmd && !m.alt => {
             if !m.shift {
+                tx.instant();
                 s.cur_edit().insert("  ");
                 s.after_edit();
             }
             true
         }
         Key::Enter if !m.shift && !m.alt => {
+            tx.instant();
             let cont = s.settings().continue_lists;
             let e = s.cur_edit();
             if e.anchor == e.focus && cont {
@@ -484,14 +536,14 @@ fn on_editor_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
                             });
                         }
                         s.after_edit();
-                        typewriter(s, tx);
+                        reveal_caret_line(s, tx);
                         return true;
                     }
                 }
             }
             s.cur_edit().insert("\n");
             s.after_edit();
-            typewriter(s, tx);
+            reveal_caret_line(s, tx);
             true
         }
         _ => false,
@@ -611,6 +663,12 @@ fn hl_inline(p: &Pal, ln: &str, range: std::ops::Range<usize>, base: Base, names
                 styled(a + 1, b - 1, Span { bg: Some(p.code), color: Some(p.ink2), ..Span::default() }, spans, strikes);
                 mk(b - 1, b, spans);
             }
+            Tok::Math => {
+                let d = if s[a..b].starts_with("$$") { 2 } else { 1 };
+                mk(a, a + d, spans);
+                hl_math_inner(p, &s[a + d..b - d], from + a + d, Some(p.code), spans);
+                mk(b - d, b, spans);
+            }
             Tok::Wiki => {
                 let inner = &s[a + 2..b - 2];
                 let image = md::is_image(&md::link_target(inner));
@@ -656,6 +714,47 @@ fn hl_inline(p: &Pal, ln: &str, range: std::ops::Range<usize>, base: Base, names
     plain(last, s.len(), spans, strikes);
 }
 
+/// Highlights LaTeX source inside `$...$` or `$$...$$`: `\commands` in the accent colour,
+/// structural punctuation (`{`, `}`, `^`, `_`, `&`) in the marker colour, and the rest in ink2.
+fn hl_math_inner(p: &Pal, s: &str, from: usize, bg: Option<Color>, spans: &mut Vec<Span>) {
+    let b = s.as_bytes();
+    let mut i = 0;
+    let mut plain_start = 0;
+    let flush = |a: usize, z: usize, spans: &mut Vec<Span>| {
+        if a < z {
+            spans.push(Span { bg, color: Some(p.ink2), ..Span::new(from + a, from + z) });
+        }
+    };
+    while i < b.len() {
+        match b[i] {
+            b'\\' => {
+                flush(plain_start, i, spans);
+                let mut j = i + 1;
+                if j < b.len() && b[j].is_ascii_alphabetic() {
+                    while j < b.len() && b[j].is_ascii_alphabetic() {
+                        j += 1;
+                    }
+                } else if j < b.len() {
+                    j += s[j..].chars().next().map_or(1, char::len_utf8);
+                }
+                spans.push(Span { bg, color: Some(p.acc), ..Span::new(from + i, from + j) });
+                i = j;
+                plain_start = j;
+            }
+            b'{' | b'}' | b'^' | b'_' | b'&' => {
+                flush(plain_start, i, spans);
+                spans.push(Span { bg, color: Some(p.mark), ..Span::new(from + i, from + i + 1) });
+                i += 1;
+                plain_start = i;
+            }
+            _ => {
+                i += s[i..].chars().next().map_or(1, char::len_utf8);
+            }
+        }
+    }
+    flush(plain_start, s.len(), spans);
+}
+
 fn focus_hint(v: V) -> El {
     let p = v.p;
     let wc = md::words(v.s.active_text());
@@ -664,32 +763,20 @@ fn focus_hint(v: V) -> El {
         .pin(Some(0.0), None, Some(0.0), Some(14.0))
         .justify_center()
         .inert()
-        .child(super::widgets::padded(format!("{} words · esc to leave focus", group(wc)), mono(11.5, 400.0), p.mute, 10.0, 4.0, 0.0).radius(6.0).fill(p.bg))
-}
-
-/// 1234 as "1,234", as `toLocaleString` writes it in English.
-pub fn group(n: usize) -> String {
-    let s = n.to_string();
-    let mut out = String::new();
-    for (i, c) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i) % 3 == 0 {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
+        .child(super::widgets::padded(v.lang().focus_hint(wc), mono(11.5, 400.0), p.mute, 10.0, 4.0, 0.0).radius(6.0).fill(p.bg))
 }
 
 fn no_tab(v: V) -> El {
     let p = v.p;
+    let l = v.lang();
     let hints: [(&str, &[&str], fn(&mut App, &mut Tx)); 4] = [
-        ("Open a note", &["Mod", "O"], |s, tx| s.open_palette(crate::app::PalMode::Files, tx)),
-        ("New note", &["Mod", "N"], |s, tx| s.new_note(None, tx)),
-        ("All commands", &["Mod", "P"], |s, tx| s.open_palette(crate::app::PalMode::Commands, tx)),
-        ("Search", &["Mod", "Shift", "F"], |s, tx| s.open_search(tx)),
+        (l.pick("Open a note", "Apri una nota"), &["Mod", "O"], |s, tx| s.open_palette(crate::app::PalMode::Files, tx)),
+        (l.pick("New note", "Nuova nota"), &["Mod", "N"], |s, tx| s.new_note(None, tx)),
+        (l.pick("All commands", "Tutti i comandi"), &["Mod", "P"], |s, tx| s.open_palette(crate::app::PalMode::Commands, tx)),
+        (l.pick("Search", "Cerca"), &["Mod", "Shift", "F"], |s, tx| s.open_search(tx)),
     ];
     let mut c = col().key("hints").w(260.0).gap(12.0);
-    for (i, (l, keys, run)) in hints.into_iter().enumerate() {
+    for (i, (lbl, keys, run)) in hints.into_iter().enumerate() {
         c = c.child(
             row()
                 .key(format!("hint-{i}"))
@@ -698,7 +785,7 @@ fn no_tab(v: V) -> El {
                 .hover_group()
                 .role("button")
                 .on_press_tx(move |s: &mut App, tx| run(s, tx))
-                .child(label(l, mono(12.5, 400.0), p.ink2).group_color(p.acc))
+                .child(label(lbl, mono(12.5, 400.0), p.ink2).group_color(p.acc))
                 .child(label(k(keys), mono(12.5, 400.0), p.mute)),
         );
     }
@@ -707,14 +794,19 @@ fn no_tab(v: V) -> El {
 
 fn empty_vault(v: V) -> El {
     let p = v.p;
+    let l = v.lang();
     let path = v.s.vault.as_ref().map_or(String::new(), |x| crate::store::tilde(&x.path));
+    let desc = match l {
+        crate::i18n::Lang::En => format!("Notes you write here are saved as plain .md files in {path}."),
+        crate::i18n::Lang::It => format!("Le note che scrivi qui vengono salvate come semplici file .md in {path}."),
+    };
     col()
         .key("empty-vault")
         .max_w(380.0)
         .gap(14.0)
         .items_start()
-        .child(label("Nothing here yet.", theme::serif(32.0, 400.0).lh(32.0 * 1.15), p.ink))
-        .child(text(md::pretty(&format!("Notes you write here are saved as plain .md files in {path}."))).font(sans(14.0, 400.0).lh(14.0 * 1.6)).color(p.ink2).wrap())
+        .child(label(l.pick("Nothing here yet.", "Ancora nulla qui."), theme::serif(32.0, 400.0).lh(32.0 * 1.15), p.ink))
+        .child(text(md::pretty(&desc)).font(sans(14.0, 400.0).lh(14.0 * 1.6)).color(p.ink2).wrap())
         .child(
             row()
                 .key("first-note")
@@ -728,7 +820,7 @@ fn empty_vault(v: V) -> El {
                 .hover(p.button_hover)
                 .role("button")
                 .on_press_tx(|s: &mut App, tx| s.new_note(None, tx))
-                .child(label("Create your first note", sans(13.5, 500.0), p.on_acc))
+                .child(label(l.pick("Create your first note", "Crea la tua prima nota"), sans(13.5, 500.0), p.on_acc))
                 .child(label(k(&["Mod", "N"]), mono(11.0, 400.0), p.on_acc.alpha(0.8))),
         )
 }
@@ -742,7 +834,7 @@ mod tests {
     #[test]
     fn enter_numbers_the_list_again() {
         let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
-        let dir = std::env::temp_dir().join(format!("quire-enter-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("mark-enter-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         // SAFETY: the ENV lock keeps other tests that read these variables out.
         unsafe {
@@ -772,6 +864,44 @@ mod tests {
             e.undo();
             assert_eq!(e.text, start, "one undo takes the item and the numbers back");
         });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Splitting a wrapped paragraph with Enter snaps every mirror line (`ln-*`) to its new Y
+    /// immediately on the first frame, without springing or overlapping neighboring lines.
+    #[test]
+    fn enter_snaps_wrapped_lines_without_overlap() {
+        let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("mark-enter-snap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        // SAFETY: the ENV lock keeps other tests that read these variables out.
+        unsafe {
+            std::env::set_var("HOME", &dir);
+            std::env::set_var("XDG_CONFIG_HOME", dir.join("cfg"));
+            std::env::set_var("XDG_DATA_HOME", dir.join("data"));
+        }
+        let mut rt = Runtime::new(crate::app::init(), crate::ui::view, (1280.0, 800.0), Env { system_dark: false, scale: 1.0 });
+        rt.update(|s, tx| {
+            s.mode = crate::app::Mode::Source;
+            let a = s.active.clone().unwrap();
+            let para = "Software stays fast when it does less, and the simplest way to do less is to keep your work in a format that needs no software at all. A Markdown file is readable in any editor written in the last forty years, and it will be readable in the next forty.\n\n> The best file format is one you could parse with a pencil.";
+            s.set_text(&a, para.into());
+            let split_at = "Software stays fast ".len();
+            s.cur_edit().set_selection(split_at, split_at);
+            s.focus_editor(tx);
+        });
+        for _ in 0..5 {
+            rt.frame(1.0 / 60.0);
+        }
+        rt.key(KeyEvent { key: Key::Enter, mods: Mods::default() });
+        rt.frame(1.0 / 60.0);
+        let p0 = rt.presented("ln-0").expect("ln-0").0;
+        let p1 = rt.presented("ln-1").expect("ln-1").0;
+        let p2 = rt.presented("ln-2").expect("ln-2").0;
+        let p3 = rt.presented("ln-3").expect("ln-3").0;
+        assert!((p1[1] - (p0[1] + p0[3])).abs() < 1.0, "ln-1 sits right under ln-0 on frame 1: p0={p0:?} p1={p1:?}");
+        assert!(p2[1] >= p1[1] + p1[3] - 1.0, "ln-1 does not overlap ln-2: p1={p1:?} p2={p2:?}");
+        assert!(p3[1] >= p2[1] + p2[3] - 1.0, "ln-2 does not overlap ln-3: p2={p2:?} p3={p3:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

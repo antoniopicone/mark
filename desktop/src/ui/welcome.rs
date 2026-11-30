@@ -11,6 +11,7 @@ use crate::theme::{mono, sans};
 pub fn welcome(v: V) -> El {
     let p = v.p;
     let s = v.s;
+    let l = v.lang();
     let bar = row()
         .key("welcome-bar")
         .h(42.0)
@@ -27,26 +28,42 @@ pub fn welcome(v: V) -> El {
         .key("lockup")
         .gap(14.0)
         .center_y()
-        .label("Quire")
+        .label("Mark")
         .child(rune::icon(if p.dark { &MARK_ON_INK } else { &MARK }, 48.0).a11y_hidden())
-        .child(label("quire", sans(52.0, 600.0).lh(52.0).tracking(-0.045 * 52.0), p.ink).a11y_hidden());
+        .child(label("mark", sans(52.0, 600.0).lh(52.0).tracking(-0.045 * 52.0), p.ink).a11y_hidden());
     let title = col()
         .key("brand")
         .gap(12.0)
         .child(lockup)
-        .child(label("A plain editor for folders of Markdown files.", mono(12.5, 400.0).lh(20.0), p.mute));
+        .child(label(
+            l.pick("A plain editor for folders of Markdown files.", "Un editor essenziale per cartelle di file Markdown."),
+            mono(12.5, 400.0).lh(20.0),
+            p.mute,
+        ));
 
     let actions = match &s.creating {
         None => col()
             .key("actions")
             .gap(8.0)
-            .child(card(v, "create", "Create a new folder", "Start an empty notebook anywhere on your disk.", |s, tx| {
-                let mut e = rune::TextEdit::new("");
-                e.focused = true;
-                s.creating = Some(e);
-                tx.focus("new-vault", false);
-            }))
-            .child(card(v, "open", "Open a folder…", "Use any folder of .md files you already have.", |s, tx| s.open_folder_dialog(tx))),
+            .child(card(
+                v,
+                "create",
+                l.pick("Create a new folder", "Crea una nuova cartella"),
+                l.pick("Start an empty notebook anywhere on your disk.", "Inizia un taccuino vuoto ovunque sul disco."),
+                |s, tx| {
+                    let mut e = rune::TextEdit::new("");
+                    e.focused = true;
+                    s.creating = Some(e);
+                    tx.focus("new-vault", false);
+                },
+            ))
+            .child(card(
+                v,
+                "open",
+                l.pick("Open a folder…", "Apri una cartella…"),
+                l.pick("Use any folder of .md files you already have.", "Usa qualsiasi cartella di file .md già presente."),
+                |s, tx| s.open_folder_dialog(tx),
+            )),
         Some(edit) => {
             let path = tilde(&s.new_vault_path());
             col()
@@ -56,7 +73,7 @@ pub fn welcome(v: V) -> El {
                 .border(1.0, p.line)
                 .border_layout()
                 .radius(10.0)
-                .child(label("folder name", mono(11.0, 400.0), p.mute))
+                .child(label(l.pick("folder name", "nome cartella"), mono(11.0, 400.0), p.mute))
                 .child(
                     row()
                         .key("new-vault-box")
@@ -73,7 +90,7 @@ pub fn welcome(v: V) -> El {
                                 .single_line()
                                 .grow(1.0)
                                 .color(p.ink)
-                                .placeholder("My notes", crate::theme::hex("#9a9184"))
+                                .placeholder(l.pick("My notes", "Le mie note"), crate::theme::hex("#9a9184"))
                                 .caret(p.ink, p.sel)
                                 .on_edit(|s: &mut App| s.creating.get_or_insert_with(|| rune::TextEdit::new("")))
                                 .on_submit(|s: &mut App, tx| s.create_vault(tx)),
@@ -97,17 +114,18 @@ pub fn welcome(v: V) -> El {
                                 .hover(p.hover)
                                 .role("button")
                                 .on_press(|s: &mut App| s.creating = None)
-                                .child(label("Cancel", sans(13.0, 400.0), p.ink2)),
+                                .child(label(l.pick("Cancel", "Annulla"), sans(13.0, 400.0), p.ink2)),
                         )
-                        .child(primary_button(p, "create-go", "Create", 32.0, 16.0, 13.0, |s, tx| s.create_vault(tx))),
+                        .child(primary_button(p, "create-go", l.pick("Create", "Crea"), 32.0, 16.0, 13.0, |s, tx| s.create_vault(tx))),
                 )
         }
     };
 
-    let mut recent = col().key("recent").gap(2.0).child(label("recent", mono(11.0, 400.0), p.mute).pb(8.0));
+    let mut recent = col().key("recent").gap(2.0).child(label(l.pick("recent", "recenti"), mono(11.0, 400.0), p.mute).pb(8.0));
     let name_style = sans(14.0, 500.0);
     let small = mono(11.5, 400.0);
     let shift = baseline_shift(name_style, small);
+    let forget_lbl = l.pick("Remove from recent", "Rimuovi dai recenti");
     for (i, r) in s.persist.vaults.iter().enumerate() {
         let n = s.counts.get(&r.path).copied().unwrap_or(0);
         let path = r.path.clone();
@@ -125,7 +143,7 @@ pub fn welcome(v: V) -> El {
                 .label(r.name.clone())
                 .on_press_tx(move |s: &mut App, tx| s.open_vault(path.clone(), tx))
                 .on_secondary_press(move |s: &mut App, _, tx| {
-                    let menu = rune::PopupMenu::new().item(rune::PopupItem::new("forget", "Remove from recent"));
+                    let menu = rune::PopupMenu::new().item(rune::PopupItem::new("forget", forget_lbl));
                     let f = forget.clone();
                     tx.popup_menu(menu, format!("recent-{i}"), move |s: &mut App, picked, _| {
                         if picked.as_deref() == Some("forget") {
@@ -136,7 +154,7 @@ pub fn welcome(v: V) -> El {
                 })
                 .child(label(r.name.clone(), name_style, p.ink))
                 .child(text(tilde(&r.path)).font(small).color(p.mute).truncate().grow(1.0).shrink().mt(shift))
-                .child(label(format!("{n} {}", if n == 1 { "note" } else { "notes" }), small, p.mute).mt(shift)),
+                .child(label(l.notes_count(n), small, p.mute).mt(shift)),
         );
     }
 

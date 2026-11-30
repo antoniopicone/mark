@@ -88,7 +88,7 @@ impl Images {
         let Some(cache) = self.cache.clone() else { return Remote::Failed("No image cache.".into()) };
         map.insert(url.to_string(), Remote::Loading);
         let (slot, waker, url2) = (self.remote.clone(), self.waker.clone(), url.to_string());
-        let _ = std::thread::Builder::new().name("quire-image".into()).spawn(move || {
+        let _ = std::thread::Builder::new().name("mark-image".into()).spawn(move || {
             let got = fetch(&url2).map(|bytes| cache.load(bytes));
             let r = match got {
                 Ok(img) => Remote::Ready(img),
@@ -198,17 +198,24 @@ impl App {
     pub fn insert_images(&mut self, paths: &[PathBuf], tx: &mut Tx) -> bool {
         let Some(root) = self.vault.as_ref().map(|v| v.path.clone()) else { return false };
         if self.active.is_none() {
-            self.notice = Some("Open a note first, then add the image to it.".into());
+            self.notice = Some(self.lang().pick("Open a note first, then add the image to it.", "Apri prima una nota, poi aggiungi l'immagine.").into());
             return false;
         }
         if self.active.as_deref().is_some_and(|a| self.note_locked(a)) {
-            self.notice = Some("Unlock the note first, then add the image to it.".into());
+            self.notice = Some(self.lang().pick("Unlock the note first, then add the image to it.", "Sblocca prima la nota, poi aggiungi l'immagine.").into());
             return false;
         }
         let images: Vec<&PathBuf> = paths.iter().filter(|p| md::is_image(&p.to_string_lossy())).collect();
         if images.is_empty() {
             if !paths.is_empty() {
-                self.notice = Some("Only images can go into a note: PNG, JPEG, GIF, WebP, BMP, SVG or AVIF.".into());
+                self.notice = Some(
+                    self.lang()
+                        .pick(
+                            "Only images can go into a note: PNG, JPEG, GIF, WebP, BMP, SVG or AVIF.",
+                            "Puoi inserire solo immagini in una nota: PNG, JPEG, GIF, WebP, BMP, SVG o AVIF.",
+                        )
+                        .into(),
+                );
             }
             return false;
         }
@@ -219,14 +226,21 @@ impl App {
                 Some(r) if !r.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.')) => r.to_string_lossy().replace('\\', "/"),
                 _ => {
                     if std::fs::metadata(p).map_or(0, |m| m.len()) > MAX_BYTES {
-                        self.notice = Some(format!("{} is larger than 50 MB, so Quire did not add it.", p.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned())));
+                        let fname = p.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+                        self.notice = Some(match self.lang() {
+                            crate::i18n::Lang::En => format!("{fname} is larger than 50 MB, so Mark did not add it."),
+                            crate::i18n::Lang::It => format!("{fname} supera i 50 MB, quindi Mark non l'ha aggiunta."),
+                        });
                         continue;
                     }
                     let dir = root.join(ATTACHMENTS);
                     let name = p.file_name().map_or_else(|| "image.png".to_string(), |n| n.to_string_lossy().into_owned());
                     let name = unique(&dir, &name);
                     if let Err(e) = std::fs::create_dir_all(&dir).and_then(|_| std::fs::copy(p, dir.join(&name))) {
-                        self.notice = Some(format!("Could not copy {name}: {e}"));
+                        self.notice = Some(match self.lang() {
+                            crate::i18n::Lang::En => format!("Could not copy {name}: {e}"),
+                            crate::i18n::Lang::It => format!("Impossibile copiare {name}: {e}"),
+                        });
                         continue;
                     }
                     format!("{ATTACHMENTS}/{name}")
@@ -249,7 +263,10 @@ impl App {
         let dir = root.join(ATTACHMENTS);
         let name = unique(&dir, &name);
         if let Err(e) = std::fs::create_dir_all(&dir).and_then(|_| crate::vault::write_atomic(&dir.join(&name), png)) {
-            self.notice = Some(format!("Could not save the pasted image: {e}"));
+            self.notice = Some(match self.lang() {
+                crate::i18n::Lang::En => format!("Could not save the pasted image: {e}"),
+                crate::i18n::Lang::It => format!("Impossibile salvare l'immagine incollata: {e}"),
+            });
             return false;
         }
         self.link_images(&[format!("{ATTACHMENTS}/{name}")], tx)
@@ -286,6 +303,7 @@ impl App {
         if insert.trim().is_empty() {
             return false;
         }
+        tx.instant();
         self.cur_edit().paste(&insert);
         self.after_edit();
         self.focus_editor(tx);
@@ -297,13 +315,24 @@ impl App {
         if self.active.is_none() {
             return;
         }
-        let options = FileDialogOptions { title: "Insert an image".into(), directory: Some(crate::store::documents_dir()), ..Default::default() }.filter("Images", &md::IMAGE_EXT);
+        let lang = self.lang();
+        let options = FileDialogOptions {
+            title: lang.pick("Insert an image", "Inserisci un'immagine").into(),
+            directory: Some(crate::store::documents_dir()),
+            ..Default::default()
+        }
+        .filter(lang.pick("Images", "Immagini"), &md::IMAGE_EXT);
         tx.open_file(options, |s: &mut App, result, tx| match result {
             Ok(Some(path)) => {
                 s.insert_images(&[path], tx);
             }
             Ok(None) => {}
-            Err(e) => s.notice = Some(format!("Could not show the file picker: {e}")),
+            Err(e) => {
+                s.notice = Some(match s.lang() {
+                    crate::i18n::Lang::En => format!("Could not show the file picker: {e}"),
+                    crate::i18n::Lang::It => format!("Impossibile mostrare il selettore file: {e}"),
+                });
+            }
         });
     }
 
@@ -333,6 +362,7 @@ impl App {
         if after.is_none_or(|c| c != '\n') {
             s.push('\n');
         }
+        tx.instant();
         e.paste(&s);
         self.after_edit();
         self.images.forget_index();

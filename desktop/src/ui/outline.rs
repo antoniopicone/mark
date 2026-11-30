@@ -3,16 +3,17 @@
 use rune::{Color, El, ScrollSpec, col, el, row, text};
 
 use super::V;
-use super::editor::{group, link_at_caret};
+use super::editor::link_at_caret;
 use super::widgets::label;
 use crate::app::{App, Mode};
-use crate::keys::mod_click;
+use crate::keys::mod_click_lang;
 use crate::md;
 use crate::theme::{mono, sans};
 
 pub fn outline(v: V) -> El {
     let p = v.p;
     let s = v.s;
+    let l = v.lang();
     let doc = s.active_text();
     let heads = md::headings(doc);
     let caret = s.active.as_ref().and_then(|a| s.edits.get(a)).map_or(0, |e| e.focus.min(doc.len()));
@@ -25,7 +26,7 @@ pub fn outline(v: V) -> El {
         Some(v.prev_head.min(heads.len() - 1))
     };
     let min_lv = heads.iter().map(|h| h.level).min().unwrap_or(6);
-    let mut c = col().key("outline-list").w_full().pt(24.0).px(10.0).pb(24.0).child(text("outline").font(mono(11.0, 400.0)).color(p.mute).px(10.0).pb(8.0));
+    let mut c = col().key("outline-list").w_full().pt(24.0).px(10.0).pb(24.0).child(text(l.pick("outline", "struttura")).font(mono(11.0, 400.0)).color(p.mute).px(10.0).pb(8.0));
     for (i, h) in heads.iter().enumerate() {
         let on = cur == Some(i);
         let line = h.line;
@@ -47,9 +48,9 @@ pub fn outline(v: V) -> El {
         );
     }
     if heads.is_empty() {
-        c = c.child(label("No headings in this note.", sans(12.5, 400.0), p.mute).py(2.0).px(10.0));
+        c = c.child(label(l.pick("No headings in this note.", "Nessun titolo in questa nota."), sans(12.5, 400.0), p.mute).py(2.0).px(10.0));
     }
-    c = c.child(text("linked from").font(mono(11.0, 400.0)).color(p.mute).pt(26.0).px(10.0).pb(8.0));
+    c = c.child(text(l.pick("linked from", "collegamenti")).font(mono(11.0, 400.0)).color(p.mute).pt(26.0).px(10.0).pb(8.0));
     let mut back = s.active.as_ref().map(|a| md::backlinks(s.files(), a)).unwrap_or_default();
     if let Some(vault) = &s.vault {
         back.sort_by_key(|(p, _)| (vault.born.get(p).copied().unwrap_or(u128::MAX), p.clone()));
@@ -75,7 +76,7 @@ pub fn outline(v: V) -> El {
         );
     }
     if back.is_empty() {
-        c = c.child(text("No notes link here yet.").font(sans(12.5, 400.0).lh(12.5 * 1.45)).color(p.mute).py(2.0).px(10.0));
+        c = c.child(text(l.pick("No notes link here yet.", "Nessuna nota punta qui.")).font(sans(12.5, 400.0).lh(12.5 * 1.45)).color(p.mute).py(2.0).px(10.0));
     }
     col().key("outline").w(236.0).h_full().min_h(0.0).border_sides([0.0, 0.0, 0.0, 1.0], p.line).border_layout().scroll(ScrollSpec { stick_bottom: false }).child(c)
 }
@@ -83,6 +84,7 @@ pub fn outline(v: V) -> El {
 pub fn status(v: V) -> El {
     let p = v.p;
     let s = v.s;
+    let l = v.lang();
     let doc = s.active_text();
     let edit = s.active.as_ref().and_then(|a| s.edits.get(a));
     let (a, b) = edit.map_or((0, 0), |e| (e.anchor.min(e.focus).min(doc.len()), e.anchor.max(e.focus).min(doc.len())));
@@ -93,24 +95,41 @@ pub fn status(v: V) -> El {
     let style = mono(11.5, 400.0);
     let preview = s.mode == Mode::Preview;
     let pos_label = if preview {
-        "preview".to_string()
+        l.pick("preview", "anteprima").to_string()
     } else if !sel.is_empty() {
-        format!("{} selected", group(sel.chars().count()))
+        match l {
+            crate::i18n::Lang::En => format!("{} selected", l.group(sel.chars().count())),
+            crate::i18n::Lang::It => format!("{} selezionati", l.group(sel.chars().count())),
+        }
     } else {
-        format!("Ln {}, Col {}", line + 1, col_ + 1)
+        match l {
+            crate::i18n::Lang::En => format!("Ln {}, Col {}", line + 1, col_ + 1),
+            crate::i18n::Lang::It => format!("Riga {}, Col {}", line + 1, col_ + 1),
+        }
     };
     let wc = md::words(doc);
     let word_label = if !sel.is_empty() {
-        format!("{} of {} words", group(md::words(sel)), group(wc))
+        l.words_of(md::words(sel), wc)
     } else {
-        format!("{} {}", group(wc), if wc == 1 { "word" } else { "words" })
+        l.words_count(wc)
     };
-    let read = format!("{} min read", ((wc as f32 / 230.0).round() as usize).max(1));
+    let mins = ((wc as f32 / 230.0).round() as usize).max(1);
+    let read = match l {
+        crate::i18n::Lang::En => format!("{mins} min read"),
+        crate::i18n::Lang::It => format!("{mins} min di lettura"),
+    };
     let mut r = row().key("status").h(29.0).w_full().gap(18.0).px(16.0).center_y().border_sides([1.0, 0.0, 0.0, 0.0], p.line).border_layout().clip_rounded(0.0).child(label(pos_label, style, p.mute));
     if !preview {
         if let Some(t) = link_at_caret(doc, pos) {
-            let verb = if s.names.resolve(&t).is_some() { " to open “" } else { " to create “" };
-            r = r.child(text(format!("{}{verb}{t}”", mod_click())).font(style).color(p.acc).truncate().shrink().min_w(0.0));
+            let exists = s.names.resolve(&t).is_some();
+            let mc = mod_click_lang(l);
+            let hint = match (l, exists) {
+                (crate::i18n::Lang::En, true) => format!("{mc} to open “{t}”"),
+                (crate::i18n::Lang::En, false) => format!("{mc} to create “{t}”"),
+                (crate::i18n::Lang::It, true) => format!("{mc} per aprire «{t}»"),
+                (crate::i18n::Lang::It, false) => format!("{mc} per creare «{t}»"),
+            };
+            r = r.child(text(hint).font(style).color(p.acc).truncate().shrink().min_w(0.0));
         }
     }
     r = r.child(el().grow(1.0)).child(label(word_label, style, p.mute)).child(label(read, style, p.mute));

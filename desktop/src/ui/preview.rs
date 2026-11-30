@@ -30,6 +30,11 @@ impl Look {
     }
 }
 
+/// The spans that draw a formula's superscripts and subscripts in text of `size`.
+fn script_spans(scripts: &[crate::latex::Script], size: f32) -> Vec<Span> {
+    scripts.iter().map(|s| Span { size: Some(size * s.scale), shift: Some(size * s.rise), ..Span::new(s.start, s.end) }).collect()
+}
+
 /// Rich text for one block: its string, spans, struck ranges and links.
 #[derive(Default)]
 struct Rich {
@@ -37,6 +42,8 @@ struct Rich {
     spans: Vec<Span>,
     strikes: Vec<(usize, usize, Option<Color>)>,
     links: Vec<(std::ops::Range<usize>, String)>,
+    /// Superscripts and subscripts, sized once the block's text size is known.
+    scripts: Vec<crate::latex::Script>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -72,6 +79,21 @@ impl Rich {
                     // padding, and spaces sized to the rest of the horizontal padding take room.
                     let size = look.size * 0.8;
                     self.chip(&tok[1..tok.len() - 1], size, look.mono_w, 0.12 * size, 0.38 * size, base_color, p.code);
+                }
+                Tok::Math => {
+                    let rendered = crate::latex::render(md::strip_math_delims(tok));
+                    let a = self.text.len();
+                    self.text.push_str(&rendered.text);
+                    self.scripts.extend(rendered.scripts.iter().map(|s| crate::latex::Script { start: s.start + a, end: s.end + a, ..*s }));
+                    let b = self.text.len();
+                    if a < b {
+                        self.spans.push(Span {
+                            weight: cx.bold.then_some(600.0),
+                            italic: true,
+                            color: base_color.or(Some(p.ink)),
+                            ..Span::new(a, b)
+                        });
+                    }
                 }
                 Tok::Wiki => {
                     let inner = &tok[2..tok.len() - 2];
@@ -152,7 +174,9 @@ impl Rich {
     }
 
     fn el(self, style: TextStyle, color: Color) -> El {
-        let mut e = rich(if self.text.is_empty() { " ".to_string() } else { self.text }, self.spans).font(style).color(color).wrap().span_radius(4.0);
+        let mut spans = self.spans;
+        spans.extend(script_spans(&self.scripts, style.size));
+        let mut e = rich(if self.text.is_empty() { " ".to_string() } else { self.text }, spans).font(style).color(color).wrap().span_radius(4.0);
         for (a, b, c) in self.strikes {
             e = e.strike(a, b, c);
         }
@@ -170,7 +194,10 @@ fn on_link(s: &mut App, id: &str, tx: &mut Tx) {
         s.search_tag(t);
     } else if let Some(u) = id.strip_prefix("url:") {
         if let Err(e) = tx.open_url(u) {
-            s.notice = Some(format!("Could not open {u}: {e}"));
+            s.notice = Some(match s.lang() {
+                crate::i18n::Lang::En => format!("Could not open {u}: {e}"),
+                crate::i18n::Lang::It => format!("Impossibile aprire {u}: {e}"),
+            });
         }
     }
 }
@@ -233,6 +260,20 @@ fn block(v: V, look: &Look, names: &md::Names, b: Block) -> (f32, f32, El) {
                 .scroll_x()
                 .child(el().py(14.0).px(18.0).child(text(if t.is_empty() { " ".into() } else { t }).font(style).color(p.ink2)));
             (em * 1.2, em * 1.3, e)
+        }
+        Block::Math { line, text: t } => {
+            let rendered = crate::latex::render(&t);
+            let size = (em * 1.12).round();
+            let style = TextStyle::new(size, 400.0).family(theme::SERIF).lh(size * 1.55).italic();
+            let mut inner = col().key("math-lines").items_center().py(14.0).px(20.0).gap(4.0);
+            for ln in rendered.lines() {
+                let spans = script_spans(&ln.scripts, size);
+                let shown = if ln.text.is_empty() { " ".to_string() } else { ln.text };
+                let t = if spans.is_empty() { text(shown) } else { rich(shown, spans) };
+                inner = inner.child(t.font(style).color(p.ink));
+            }
+            let e = col().key(format!("pv-{line}")).w_full().radius(8.0).fill(p.code).scroll_x().items_center().child(inner);
+            (em * 1.1, em * 1.2, e)
         }
         Block::Heading { line, level, index, text: t } => {
             let (k, lh, w, mt, mb, track) = match level {
@@ -413,18 +454,31 @@ fn picture(v: V, img: &md::Img, look: &Look) -> El {
             .fill(p.code)
             .child(label(msg, theme::sans(look.size * 0.8, 400.0), p.mute).wrap().grow(1.0).shrink())
     };
+    let l = v.lang();
     let handle = match s.image_source(img) {
         crate::images::Source::File(path) => s.images.file(&path).map(Ok),
         crate::images::Source::Url(url) => match s.images.remote(&url) {
             crate::images::Remote::Ready(i) => Some(Ok(i)),
             crate::images::Remote::Loading => None,
-            crate::images::Remote::Failed(e) => Some(Err(format!("Could not load {url}: {e}"))),
+            crate::images::Remote::Failed(e) => Some(Err(match l {
+                crate::i18n::Lang::En => format!("Could not load {url}: {e}"),
+                crate::i18n::Lang::It => format!("Impossibile caricare {url}: {e}"),
+            })),
         },
-        crate::images::Source::Missing(src) => Some(Err(format!("No image at {src}"))),
+        crate::images::Source::Missing(src) => Some(Err(match l {
+            crate::i18n::Lang::En => format!("No image at {src}"),
+            crate::i18n::Lang::It => format!("Nessuna immagine in {src}"),
+        })),
     };
-    let alt = if img.alt.is_empty() { "Image".to_string() } else { img.alt.clone() };
+    let alt = if img.alt.is_empty() { l.pick("Image", "Immagine").to_string() } else { img.alt.clone() };
     match handle {
-        Some(Ok(i)) if i.error().is_some() => note(format!("Could not show {}: {}", img.src, i.error().map_or("", |e| e.0.as_str()))),
+        Some(Ok(i)) if i.error().is_some() => {
+            let err = i.error().map_or("", |e| e.0.as_str());
+            note(match l {
+                crate::i18n::Lang::En => format!("Could not show {}: {err}", img.src),
+                crate::i18n::Lang::It => format!("Impossibile mostrare {}: {err}", img.src),
+            })
+        }
         Some(Ok(i)) => {
             // A pending image paints when its pixels arrive. Its own width caps the picture.
             let mut pic = el().pixels(i.pixels()).w_full().radius(6.0).clip_rounded(6.0).role("img").label(alt.clone()).help(alt);

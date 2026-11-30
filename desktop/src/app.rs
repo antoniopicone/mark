@@ -1,4 +1,4 @@
-//! Quire's state and the actions that change it.
+//! Mark's state and the actions that change it.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -231,7 +231,12 @@ pub fn init() -> App {
     crate::update::clean_up();
     if let Some(from) = app.persist.updated_from.take() {
         if from != crate::update::CURRENT {
-            app.notice = Some(format!("Quire is updated to {}.", crate::update::CURRENT));
+            let v = crate::update::CURRENT;
+            let lang = app.lang();
+            app.notice = Some(match lang {
+                crate::i18n::Lang::En => format!("Mark is updated to {v}."),
+                crate::i18n::Lang::It => format!("Mark è stato aggiornato alla versione {v}."),
+            });
         }
         app.persist_later();
     }
@@ -240,13 +245,28 @@ pub fn init() -> App {
         c.remove("prefix");
     }
     app.mode = if app.persist.mode == "preview" { Mode::Preview } else { Mode::Source };
-    let target = crate::cli::start_target();
+    let mut target = crate::cli::start_target();
+    // A note named on the command line (a double click on Linux) opens as one from Finder does.
+    if let Some((dir, Some(name))) = &target {
+        let file = dir.join(name);
+        if let Some((root, rel)) = app.folder_for(&file).and_then(|root| crate::open::inside(&root, &file).map(|rel| (root, rel))) {
+            app.hold_new_folder(&root);
+            target = Some((root, Some(rel)));
+        } else {
+            app.hold_new_folder(dir);
+        }
+    }
     let note = target.as_ref().and_then(|t| t.1.clone());
     let start = target.map(|t| t.0).or_else(|| app.persist.last.clone());
     if let Some(p) = start {
         if app.load_vault(&p).is_err() {
             app.screen = Screen::Welcome;
         } else if let Some(n) = note.filter(|n| app.files().contains_key(n)) {
+            let mut d = md::dir(&n).to_string();
+            while !d.is_empty() {
+                app.expanded.insert(d.clone());
+                d = md::dir(&d).to_string();
+            }
             if !app.tabs.contains(&n) {
                 app.tabs.push(n.clone());
             }
@@ -261,7 +281,7 @@ pub fn init() -> App {
 }
 
 /// The sample folder: `~/Documents/Field Notes`, as the design has it. If a folder with that
-/// name already exists and is not Quire's sample, the sample goes to Quire's data folder.
+/// name already exists and is not Mark's sample, the sample goes to Mark's data folder.
 pub fn sample_path() -> PathBuf {
     let docs = store::documents_dir().join(crate::sample::NAME);
     let fallback = store::dirs().map(|d| d.data().join(crate::sample::NAME));
@@ -299,6 +319,10 @@ fn seed_sample(p: &mut Persist) {
 impl App {
     pub fn settings(&self) -> &Settings {
         &self.persist.settings
+    }
+
+    pub fn lang(&self) -> crate::i18n::Lang {
+        crate::i18n::resolve(&self.settings().language)
     }
 
     pub fn files(&self) -> &BTreeMap<String, String> {
@@ -434,6 +458,7 @@ impl App {
             changed = true;
         }
         changed |= self.sync_mcp_http();
+        changed |= self.poll_opened_files(tx);
         changed |= self.check_link_click(tx);
         changed |= self.poll_sync(t, tx);
         changed |= self.poll_update(t, tx);
@@ -455,6 +480,7 @@ impl App {
     pub fn set_waker(&mut self, w: rune::Waker) {
         self.images.start(w.clone());
         self.theme_changed = Some(crate::watch::watch_theme(w.clone()));
+        crate::open::watch(w.clone());
         self.waker = Some(w);
         self.watch_vault();
     }
@@ -480,7 +506,7 @@ impl App {
             if self.dirty.contains(&rel) || self.files().get(&rel) == Some(&text) {
                 continue;
             }
-            // Quire's own save, read back by the watcher. The editor can already hold newer
+            // Mark's own save, read back by the watcher. The editor can already hold newer
             // words, and the old text must not replace them.
             if self.writer.saved_here(&root, &rel, &text) {
                 continue;
@@ -557,7 +583,11 @@ impl App {
         if !want || port.is_none() {
             let had = self.mcp_http.take().is_some() || self.mcp_http_error.is_some();
             if want && port.is_none() {
-                let msg = Some("not running · the port must be a number from 1 to 65535".to_string());
+                let msg = Some(
+                    self.lang()
+                        .pick("not running · the port must be a number from 1 to 65535", "non attivo · la porta deve essere un numero da 1 a 65535")
+                        .to_string(),
+                );
                 let changed = self.mcp_http_error != msg;
                 self.mcp_http_error = msg;
                 return changed;
@@ -592,7 +622,10 @@ impl App {
                 self.mcp_http_failed_port = None;
             }
             Err(e) => {
-                self.mcp_http_error = Some(format!("not running · port {port}: {e}"));
+                self.mcp_http_error = Some(match self.lang() {
+                    crate::i18n::Lang::En => format!("not running · port {port}: {e}"),
+                    crate::i18n::Lang::It => format!("non attivo · porta {port}: {e}"),
+                });
                 self.mcp_http_failed_port = Some(port);
             }
         }
@@ -628,7 +661,7 @@ impl App {
             for rel in std::mem::take(&mut self.dirty) {
                 if let Some(text) = v.files.get(&rel) {
                     if let Err(e) = vault::write_note(&v.path, &rel, text) {
-                        eprintln!("quire: could not save {rel}: {e}");
+                        eprintln!("mark: could not save {rel}: {e}");
                     }
                 }
             }
@@ -681,6 +714,13 @@ impl App {
 
     pub fn load_vault(&mut self, path: &Path) -> std::io::Result<()> {
         let v = vault::load(path)?;
+        // A held folder stays held under any path that leads to it.
+        if !self.persist.sync_held.is_empty() && !self.persist.sync_held.contains(path) {
+            let real = path.canonicalize().ok();
+            if real.is_some() && self.persist.sync_held.iter().any(|p| p.canonicalize().ok() == real) {
+                self.persist.sync_held.insert(path.to_path_buf());
+            }
+        }
         self.flush_notes();
         self.store_session();
         let key = path.to_string_lossy().into_owned();
@@ -729,20 +769,32 @@ impl App {
         match self.load_vault(&path) {
             Ok(()) => {
                 if let Some(v) = &self.vault {
-                    tx.set_title(format!("{} · Quire", v.name));
+                    tx.set_title(format!("{} · Mark", v.name));
                 }
                 self.focus_editor(tx);
             }
-            Err(e) => self.notice = Some(format!("Could not open {}: {e}", store::tilde(&path))),
+            Err(e) => {
+                let p = store::tilde(&path);
+                self.notice = Some(match self.lang() {
+                    crate::i18n::Lang::En => format!("Could not open {p}: {e}"),
+                    crate::i18n::Lang::It => format!("Impossibile aprire {p}: {e}"),
+                });
+            }
         }
     }
 
     pub fn open_folder_dialog(&mut self, tx: &mut Tx) {
-        let options = FileDialogOptions { title: "Open a folder of notes".into(), directory: Some(store::documents_dir()), ..Default::default() };
+        let title = self.lang().pick("Open a folder of notes", "Apri una cartella di note").into();
+        let options = FileDialogOptions { title, directory: Some(store::documents_dir()), ..Default::default() };
         tx.open_folder(options, |s: &mut App, result, tx| match result {
             Ok(Some(path)) => s.open_vault(path, tx),
             Ok(None) => {}
-            Err(e) => s.notice = Some(format!("Could not show the folder picker: {e}")),
+            Err(e) => {
+                s.notice = Some(match s.lang() {
+                    crate::i18n::Lang::En => format!("Could not show the folder picker: {e}"),
+                    crate::i18n::Lang::It => format!("Impossibile mostrare il selettore cartelle: {e}"),
+                });
+            }
         });
     }
 
@@ -759,19 +811,24 @@ impl App {
         self.watcher = None;
         self.refresh_counts();
         self.persist_later();
-        tx.set_title("Quire");
+        tx.set_title("Mark");
     }
 
     pub fn new_vault_path(&self) -> PathBuf {
         let name = self.creating.as_ref().map_or("", |e| e.text.trim());
-        let name = md::clean_name(if name.is_empty() { "Untitled notebook" } else { name });
+        let fallback = self.lang().pick("Untitled notebook", "Taccuino senza titolo");
+        let name = md::clean_name(if name.is_empty() { fallback } else { name });
         store::documents_dir().join(name)
     }
 
     pub fn create_vault(&mut self, tx: &mut Tx) {
         let path = self.new_vault_path();
         if let Err(e) = std::fs::create_dir_all(&path) {
-            self.notice = Some(format!("Could not create {}: {e}", store::tilde(&path)));
+            let p = store::tilde(&path);
+            self.notice = Some(match self.lang() {
+                crate::i18n::Lang::En => format!("Could not create {p}: {e}"),
+                crate::i18n::Lang::It => format!("Impossibile creare {p}: {e}"),
+            });
             return;
         }
         self.open_vault(path, tx);
@@ -785,7 +842,10 @@ impl App {
     pub fn reset_sample(&mut self, tx: &mut Tx) {
         let path = sample_path();
         if let Err(e) = vault::write_sample(&path) {
-            self.notice = Some(format!("Could not restore the sample notes: {e}"));
+            self.notice = Some(match self.lang() {
+                crate::i18n::Lang::En => format!("Could not restore the sample notes: {e}"),
+                crate::i18n::Lang::It => format!("Impossibile ripristinare le note di esempio: {e}"),
+            });
             return;
         }
         let tabs: Vec<String> = crate::sample::TABS.iter().map(|s| s.to_string()).collect();
@@ -859,6 +919,7 @@ impl App {
         if self.files().get(path).is_none() {
             return;
         }
+        tx.instant();
         if !self.tabs.iter().any(|t| t == path) {
             self.tabs.push(path.to_string());
         }
@@ -958,7 +1019,7 @@ impl App {
         let text = match existing {
             Some(t) => t,
             None => {
-                let c = format!("# {}\n\n#journal\n\n", long_date(now.year, now.month, now.day));
+                let c = format!("# {}\n\n#journal\n\n", self.lang().long_date(now.year, now.month, now.day));
                 if let Some(v) = &mut self.vault {
                     v.files.insert(p.clone(), c.clone());
                     v.born.insert(p.clone(), now_ns());
@@ -1106,6 +1167,7 @@ impl App {
         if self.active.is_none() || self.mode != Mode::Source || self.active.as_deref().is_some_and(|a| self.note_locked(a)) {
             return;
         }
+        tx.instant();
         let e = self.cur_edit();
         let ed = crate::format::apply(&e.text, e.anchor, e.focus, f);
         e.undo_group(|e| {
@@ -1258,27 +1320,16 @@ pub(crate) fn now_ns() -> u128 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos())
 }
 
-/// "Thursday 12 November", as `toLocaleDateString('en-GB')` writes it.
-fn long_date(year: i32, month: u32, day: u32) -> String {
-    const DAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-    const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-    // Sakamoto's method: 0 is Sunday.
-    const T: [i32; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
-    let y = if month < 3 { year - 1 } else { year };
-    let w = (y + y / 4 - y / 100 + y / 400 + T[(month as usize + 11) % 12] + day as i32).rem_euclid(7);
-    format!("{} {} {}", DAYS[w as usize], day, MONTHS[(month as usize + 11) % 12])
-}
-
 #[cfg(test)]
 mod watch_race_tests {
     use rune::{Env, Runtime};
 
-    /// The folder watcher reads Quire's own saves back. A read that is one save behind must not
+    /// The folder watcher reads Mark's own saves back. A read that is one save behind must not
     /// put the older text into the editor while the user types.
     #[test]
     fn an_old_save_does_not_undo_typing() {
         let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
-        let dir = std::env::temp_dir().join(format!("quire-watchrace-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("mark-watchrace-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         // SAFETY: the ENV lock keeps other tests that read these variables out.
         unsafe {

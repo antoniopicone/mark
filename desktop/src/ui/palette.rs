@@ -12,9 +12,16 @@ use crate::theme::{self, mono, sans};
 pub fn palette(v: V) -> El {
     let p = v.p;
     let s = v.s;
+    let l = v.lang();
     let Some(pal) = &s.palette else { return el() };
     let Some(d) = pal_data(s, v.dark) else { return el() };
     let cmds = d.mode == PalMode::Commands;
+    let badge = if cmds { l.pick("run", "esegui") } else { l.pick("open", "apri") };
+    let ph = if cmds {
+        l.pick("Type a command…", "Digita un comando…")
+    } else {
+        l.pick("Find a note by name…", "Cerca una nota per nome…")
+    };
     let head = row()
         .key("pal-head")
         .h(53.0)
@@ -24,7 +31,7 @@ pub fn palette(v: V) -> El {
         .center_y()
         .border_sides([0.0, 0.0, 1.0, 0.0], p.line)
         .border_layout()
-        .child(super::widgets::padded(if cmds { "run" } else { "open" }, mono(11.0, 400.0), p.acc, 7.0, 3.0, 0.0).radius(5.0).fill(p.soft))
+        .child(super::widgets::padded(badge, mono(11.0, 400.0), p.acc, 7.0, 3.0, 0.0).radius(5.0).fill(p.soft))
         .child(
             text_input(&pal.q, sans(15.0, 400.0))
                 .key("pal-input")
@@ -34,7 +41,7 @@ pub fn palette(v: V) -> El {
                 .grow(1.0)
                 .min_w(0.0)
                 .color(p.ink)
-                .placeholder(if cmds { "Type a command…" } else { "Find a note by name…" }, theme::hex("#9a9184"))
+                .placeholder(ph, theme::hex("#9a9184"))
                 .caret(p.ink, p.sel)
                 .on_edit(|s: &mut App| &mut s.palette.get_or_insert_with(|| crate::app::Palette { mode: PalMode::Files, q: rune::TextEdit::new(""), idx: 0 }).q)
                 .on_input_change(|s: &mut App, _| {
@@ -82,11 +89,19 @@ pub fn palette(v: V) -> El {
         );
     }
     if d.items.is_empty() {
-        list = list.child(label("Nothing matches.", sans(13.0, 400.0), p.mute).py(14.0).px(12.0));
+        list = list.child(label(l.pick("Nothing matches.", "Nessun risultato."), sans(13.0, 400.0), p.mute).py(14.0).px(12.0));
     }
     let scroller = col().key("pal-scroll").w_full().max_h(392.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(list);
 
     let foot_style = mono(11.0, 400.0);
+    let foot_right = if cmds {
+        match l {
+            crate::i18n::Lang::En => format!("{} for notes", k(&["Mod", "O"])),
+            crate::i18n::Lang::It => format!("{} per le note", k(&["Mod", "O"])),
+        }
+    } else {
+        l.pick("type > for commands", "digita > per i comandi").into()
+    };
     let foot = row()
         .key("pal-foot")
         .h(35.0)
@@ -97,11 +112,11 @@ pub fn palette(v: V) -> El {
         .border_sides([1.0, 0.0, 0.0, 0.0], p.line)
         .border_layout()
         .clip_rounded(0.0)
-        .child(label("↑↓ select", foot_style, p.mute))
-        .child(label(if cmds { "↵ run" } else { "↵ open" }, foot_style, p.mute))
-        .child(label("esc close", foot_style, p.mute))
+        .child(label(l.pick("↑↓ select", "↑↓ seleziona"), foot_style, p.mute))
+        .child(label(if cmds { l.pick("↵ run", "↵ esegui") } else { l.pick("↵ open", "↵ apri") }, foot_style, p.mute))
+        .child(label(l.pick("esc close", "esc chiudi"), foot_style, p.mute))
         .child(el().grow(1.0))
-        .child(label(if cmds { format!("{} for notes", k(&["Mod", "O"])) } else { "type > for commands".into() }, foot_style, p.mute));
+        .child(label(foot_right, foot_style, p.mute));
 
     let [a, b] = theme::palette_shadows();
     let panel = el().key("palette-frame").w_full().max_w(600.0).radius(12.0).fill(p.bg).box_shadow(a).box_shadow(b).child(
@@ -111,7 +126,7 @@ pub fn palette(v: V) -> El {
             .radius(12.0)
             .clip_rounded(12.0)
             .role("dialog")
-            .label(if cmds { "Commands" } else { "Quick switcher" })
+            .label(if cmds { l.pick("Commands", "Comandi") } else { l.pick("Quick switcher", "Selettore rapido") })
             .modal_tx(true, |s: &mut App, tx| s.close_palette(tx))
             .child(head)
             .child(scroller)

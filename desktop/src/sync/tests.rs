@@ -32,7 +32,7 @@ struct Device {
 
 impl Device {
     fn new(tag: &str, name: &'static str) -> Device {
-        let root = std::env::temp_dir().join(format!("quire-sync-{}-{tag}-{name}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("mark-sync-{}-{tag}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         Device { base: Some(root.with_extension("base.json")), root, name }
@@ -249,7 +249,7 @@ fn custom(endpoint: &str, bucket: &str, secret: &str, encrypt: bool) -> Remote {
     for (k, v) in [("endpoint", endpoint), ("bucket", bucket), ("accessKey", "test"), ("secretKey", secret), ("addressing", "path"), ("region", "eu-north-1")] {
         cfg.insert(k.to_string(), v.to_string());
     }
-    Remote { provider: "custom".into(), cfg, prefix: clean_prefix("quire/Field Notes"), encrypt, pass: "a long enough passphrase".into() }
+    Remote { provider: "custom".into(), cfg, prefix: clean_prefix("mark/Field Notes"), encrypt, pass: "a long enough passphrase".into() }
 }
 
 #[test]
@@ -258,7 +258,7 @@ fn s3_requests_are_signed_and_stored() {
     for encrypt in [false, true] {
         let mut r = custom(&url, "notes", "testsecret", encrypt);
         if encrypt {
-            r.prefix = clean_prefix("quire/Secret Notes");
+            r.prefix = clean_prefix("mark/Secret Notes");
         }
         let tag = format!("http-{encrypt}");
         let (a, b) = (Device::new(&tag, "laptop"), Device::new(&tag, "phone"));
@@ -277,11 +277,11 @@ fn s3_requests_are_signed_and_stored() {
         assert_eq!(run_with(store.as_ref(), &r, &a.root, "laptop", &a.base).unwrap().deleted_remote, 1);
     }
     let keys: Vec<String> = objects.lock().unwrap().keys().cloned().collect();
-    assert!(keys.contains(&"/notes/quire/Field%20Notes/Notater/Bl%C3%A5b%C3%A6r%20og%20fl%C3%B8te.md".to_string()), "{keys:?}");
-    assert!(keys.contains(&"/notes/quire/Field%20Notes/.quire/manifest.json".to_string()), "{keys:?}");
-    assert!(keys.contains(&"/notes/quire/Secret%20Notes/.quire/manifest.bin".to_string()), "{keys:?}");
+    assert!(keys.contains(&"/notes/mark/Field%20Notes/Notater/Bl%C3%A5b%C3%A6r%20og%20fl%C3%B8te.md".to_string()), "{keys:?}");
+    assert!(keys.contains(&"/notes/mark/Field%20Notes/.mark/manifest.json".to_string()), "{keys:?}");
+    assert!(keys.contains(&"/notes/mark/Secret%20Notes/.mark/manifest.bin".to_string()), "{keys:?}");
     assert!(!keys.iter().any(|k| k.contains("Ideas")), "the deleted note is gone: {keys:?}");
-    assert!(!keys.iter().any(|k| k.starts_with("/notes/quire/Secret%20Notes/Notater")), "encrypted names hide paths: {keys:?}");
+    assert!(!keys.iter().any(|k| k.starts_with("/notes/mark/Secret%20Notes/Notater")), "encrypted names hide paths: {keys:?}");
 }
 
 #[test]
@@ -302,7 +302,7 @@ fn s3_errors_say_what_to_fix() {
 fn two_apps_sync_through_s3() {
     use rune::{Env, Runtime};
     let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
-    let dir = std::env::temp_dir().join(format!("quire-appsync-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("mark-appsync-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     // SAFETY: the ENV lock keeps other tests that read these variables out.
     unsafe {
@@ -327,7 +327,7 @@ fn two_apps_sync_through_s3() {
             sy.provider = "custom".into();
             sy.cfg.insert("custom".into(), remote.cfg.clone());
             // Two notes folders with other names share one remote folder only when told to.
-            sy.folders.insert(key, "quire/apps/".into());
+            sy.folders.insert(key, "mark/apps/".into());
             sy.when = "manual".into();
             sy.connected = true;
         });
@@ -468,41 +468,41 @@ fn an_unsaved_base_loses_no_remote_edit() {
 }
 
 /// A read-only check against the store in a real settings file, with timings:
-/// `QUIRE_LIVE_STATE=~/.config/quire/state.json cargo test live_store_check -- --ignored --nocapture`.
+/// `MARK_LIVE_STATE=~/.config/mark/state.json cargo test live_store_check -- --ignored --nocapture`.
 #[test]
 #[ignore]
 fn live_store_check() {
-    let Ok(path) = std::env::var("QUIRE_LIVE_STATE") else { return };
+    let Ok(path) = std::env::var("MARK_LIVE_STATE") else { return };
     let state: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let sy = &state["settings"]["sync"];
     let provider = sy["provider"].as_str().unwrap_or("none").to_string();
     let cfg: BTreeMap<String, String> = sy["cfg"][&provider].as_object().unwrap().iter().map(|(k, v)| (k.clone(), v.as_str().unwrap_or("").to_string())).collect();
-    let prefix = clean_prefix(cfg.get("prefix").map_or("quire/notes/", |s| s.as_str()));
+    let prefix = clean_prefix(cfg.get("prefix").map_or("mark/notes/", |s| s.as_str()));
     let r = Remote { provider, cfg, prefix, encrypt: sy["encrypt"].as_bool().unwrap_or(false), pass: sy["pass"].as_str().unwrap_or("").to_string() };
     let store = open_store(&r).unwrap();
-    for key in [".quire/format.json", ".quire/manifest.json", ".quire/manifest.json", "missing-object.md"] {
+    for key in [".mark/format.json", ".mark/manifest.json", ".mark/manifest.bin", "missing-object.md"] {
         let t = std::time::Instant::now();
         let res = store.get(key);
         println!("GET {key}: {} in {:.2} s", match &res { Ok(Some(b)) => format!("{} bytes", b.len()), Ok(None) => "not found".into(), Err(e) => format!("error: {e}") }, t.elapsed().as_secs_f64());
     }
     let t = std::time::Instant::now();
-    let res = store.put(".quire/probe.txt", b"probe");
+    let res = store.put(".mark/probe.txt", b"probe");
     println!("PUT probe: {:?} in {:.2} s", res, t.elapsed().as_secs_f64());
     let t = std::time::Instant::now();
-    println!("DELETE probe: {:?} in {:.2} s", store.delete(".quire/probe.txt"), t.elapsed().as_secs_f64());
+    println!("DELETE probe: {:?} in {:.2} s", store.delete(".mark/probe.txt"), t.elapsed().as_secs_f64());
 }
 
 /// Prints a summary of the remote manifest in a real settings file: counts, devices and
-/// conflict copies. `QUIRE_LIVE_STATE=… cargo test live_manifest_summary -- --ignored --nocapture`.
+/// conflict copies. `MARK_LIVE_STATE=… cargo test live_manifest_summary -- --ignored --nocapture`.
 #[test]
 #[ignore]
 fn live_manifest_summary() {
-    let Ok(path) = std::env::var("QUIRE_LIVE_STATE") else { return };
+    let Ok(path) = std::env::var("MARK_LIVE_STATE") else { return };
     let state: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let sy = &state["settings"]["sync"];
     let provider = sy["provider"].as_str().unwrap_or("none").to_string();
     let cfg: BTreeMap<String, String> = sy["cfg"][&provider].as_object().unwrap().iter().map(|(k, v)| (k.clone(), v.as_str().unwrap_or("").to_string())).collect();
-    let prefix = clean_prefix(cfg.get("prefix").map_or("quire/notes/", |s| s.as_str()));
+    let prefix = clean_prefix(cfg.get("prefix").map_or("mark/notes/", |s| s.as_str()));
     let r = Remote { provider, cfg, prefix, encrypt: sy["encrypt"].as_bool().unwrap_or(false), pass: sy["pass"].as_str().unwrap_or("").to_string() };
     let store = open_store(&r).unwrap();
     let keys = open_format(store.as_ref(), &r, false).unwrap();
@@ -523,16 +523,16 @@ fn live_manifest_summary() {
 }
 
 /// Reads every object in the remote manifest once, as a first sync does, and counts the
-/// answers. Read-only. `QUIRE_LIVE_STATE=… cargo test live_burst -- --ignored --nocapture`.
+/// answers. Read-only. `MARK_LIVE_STATE=… cargo test live_burst -- --ignored --nocapture`.
 #[test]
 #[ignore]
 fn live_burst() {
-    let Ok(path) = std::env::var("QUIRE_LIVE_STATE") else { return };
+    let Ok(path) = std::env::var("MARK_LIVE_STATE") else { return };
     let state: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let sy = &state["settings"]["sync"];
     let provider = sy["provider"].as_str().unwrap_or("none").to_string();
     let cfg: BTreeMap<String, String> = sy["cfg"][&provider].as_object().unwrap().iter().map(|(k, v)| (k.clone(), v.as_str().unwrap_or("").to_string())).collect();
-    let prefix = clean_prefix(cfg.get("prefix").map_or("quire/notes/", |s| s.as_str()));
+    let prefix = clean_prefix(cfg.get("prefix").map_or("mark/notes/", |s| s.as_str()));
     let r = Remote { provider, cfg, prefix, encrypt: sy["encrypt"].as_bool().unwrap_or(false), pass: sy["pass"].as_str().unwrap_or("").to_string() };
     let store = open_store(&r).unwrap();
     let keys = open_format(store.as_ref(), &r, false).unwrap();
@@ -564,7 +564,7 @@ fn a_busy_gateway_is_retried() {
     assert!(objects.lock().unwrap().len() >= 42);
     let (url, _) = s3_server_failing("testsecret", 1);
     let err = test(&custom(&url, "notes", "testsecret", false), 0, false).unwrap_err();
-    assert_eq!(err, "The storage service did not answer in time (504). Quire tries again on the next sync.");
+    assert_eq!(err, "The storage service did not answer in time (504). Mark tries again on the next sync.");
 }
 
 /// Syncs with `pins` as the device's pins, then takes the pins the sync returns.
