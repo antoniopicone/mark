@@ -21,8 +21,8 @@ impl Kind {
     /// The button's tooltip.
     pub fn help(self, lang: crate::i18n::Lang) -> &'static str {
         match self {
-            Kind::Mac => lang.pick("Dictate", "Dettatura"),
-            Kind::Omarchy => lang.pick("Dictate. Select again to stop.", "Dettatura. Seleziona di nuovo per fermare."),
+            Kind::Mac => lang.t("ui.dictate"),
+            Kind::Omarchy => lang.t("ui.dictate_select_again_to_stop"),
         }
     }
 }

@@ -147,7 +147,7 @@ fn notice(v: V, msg: &str) -> El {
         .paint_order(60)
         .child(widgets::label(msg, theme::sans(12.5, 400.0).lh(18.0), p.err).wrap().grow(1.0).shrink())
         .child(
-            widgets::label(v.lang().pick("dismiss", "chiudi"), theme::mono(11.0, 400.0), p.mute)
+            widgets::label(v.lang().t("ui.dismiss"), theme::mono(11.0, 400.0), p.mute)
                 .key("notice-x")
                 .on_press(|s: &mut App| s.notice = None),
         )

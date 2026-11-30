@@ -97,7 +97,7 @@ impl App {
             None => (String::new(), String::new()),
         };
         let folder = if sub.is_empty() { base_folder } else { md::join(&base_folder, &sub) };
-        let bn = if bn.is_empty() { self.lang().pick("Untitled", "Senza titolo").to_string() } else { bn };
+        let bn = if bn.is_empty() { self.lang().t("ui.untitled").to_string() } else { bn };
         let p = self.unique_path(&folder, &bn);
         let content = if name.is_some() { format!("# {bn}\n\n") } else { String::new() };
         if let Some(v) = &mut self.vault {

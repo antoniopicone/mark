@@ -3,7 +3,31 @@
 //! Settings store `"auto"`, `"en"`, or `"it"`. `"auto"` follows the OS locale
 //! (defaulting to English in tests so existing assertions stay deterministic).
 
+use std::collections::HashMap;
 use std::sync::OnceLock;
+
+use serde::Deserialize;
+
+#[derive(Deserialize)]
+struct Catalog {
+    values: HashMap<String, String>,
+}
+
+impl Catalog {
+    fn lookup(&'static self, key: &'static str) -> Option<&'static str> {
+        self.values.get(key).map(String::as_str)
+    }
+}
+
+fn en_catalog() -> &'static Catalog {
+    static CATALOG: OnceLock<Catalog> = OnceLock::new();
+    CATALOG.get_or_init(|| serde_json::from_str(include_str!("../locales/en.json")).expect("invalid en locale"))
+}
+
+fn it_catalog() -> &'static Catalog {
+    static CATALOG: OnceLock<Catalog> = OnceLock::new();
+    CATALOG.get_or_init(|| serde_json::from_str(include_str!("../locales/it.json")).expect("invalid it locale"))
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Lang {
@@ -12,12 +36,11 @@ pub enum Lang {
 }
 
 impl Lang {
-    /// Picks the English or Italian string directly.
-    #[inline]
-    pub fn pick(self, en: &'static str, it: &'static str) -> &'static str {
+    /// Returns a translated string from the external locale catalog.
+    pub fn t(self, key: &'static str) -> &'static str {
         match self {
-            Lang::En => en,
-            Lang::It => it,
+            Lang::En => en_catalog().lookup(key).unwrap_or(key),
+            Lang::It => it_catalog().lookup(key).or_else(|| en_catalog().lookup(key)).unwrap_or(key),
         }
     }
 
@@ -331,5 +354,12 @@ mod tests {
         assert_eq!(Lang::It.ago(180.0), "3m fa");
         assert_eq!(Lang::It.notes_count(1), "1 nota");
         assert_eq!(Lang::It.notes_count(3), "3 note");
+    }
+
+    #[test]
+    fn loads_external_locale_catalogs() {
+        assert_eq!(Lang::En.t("sidebar.files"), "files");
+        assert_eq!(Lang::It.t("sidebar.files"), "file");
+        assert_eq!(Lang::It.t("sidebar.settings"), "Impostazioni");
     }
 }

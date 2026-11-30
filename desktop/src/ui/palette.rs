@@ -16,11 +16,11 @@ pub fn palette(v: V) -> El {
     let Some(pal) = &s.palette else { return el() };
     let Some(d) = pal_data(s, v.dark) else { return el() };
     let cmds = d.mode == PalMode::Commands;
-    let badge = if cmds { l.pick("run", "esegui") } else { l.pick("open", "apri") };
+    let badge = if cmds { l.t("ui.run") } else { l.t("ui.open") };
     let ph = if cmds {
-        l.pick("Type a command…", "Digita un comando…")
+        l.t("ui.type_a_command")
     } else {
-        l.pick("Find a note by name…", "Cerca una nota per nome…")
+        l.t("ui.find_a_note_by_name")
     };
     let head = row()
         .key("pal-head")
@@ -89,7 +89,7 @@ pub fn palette(v: V) -> El {
         );
     }
     if d.items.is_empty() {
-        list = list.child(label(l.pick("Nothing matches.", "Nessun risultato."), sans(13.0, 400.0), p.mute).py(14.0).px(12.0));
+        list = list.child(label(l.t("ui.nothing_matches"), sans(13.0, 400.0), p.mute).py(14.0).px(12.0));
     }
     let scroller = col().key("pal-scroll").w_full().max_h(392.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(list);
 
@@ -100,7 +100,7 @@ pub fn palette(v: V) -> El {
             crate::i18n::Lang::It => format!("{} per le note", k(&["Mod", "O"])),
         }
     } else {
-        l.pick("type > for commands", "digita > per i comandi").into()
+        l.t("ui.type_for_commands").into()
     };
     let foot = row()
         .key("pal-foot")
@@ -112,9 +112,9 @@ pub fn palette(v: V) -> El {
         .border_sides([1.0, 0.0, 0.0, 0.0], p.line)
         .border_layout()
         .clip_rounded(0.0)
-        .child(label(l.pick("↑↓ select", "↑↓ seleziona"), foot_style, p.mute))
-        .child(label(if cmds { l.pick("↵ run", "↵ esegui") } else { l.pick("↵ open", "↵ apri") }, foot_style, p.mute))
-        .child(label(l.pick("esc close", "esc chiudi"), foot_style, p.mute))
+        .child(label(l.t("ui.select"), foot_style, p.mute))
+        .child(label(if cmds { l.t("ui.run") } else { l.t("ui.open") }, foot_style, p.mute))
+        .child(label(l.t("ui.esc_close"), foot_style, p.mute))
         .child(el().grow(1.0))
         .child(label(foot_right, foot_style, p.mute));
 
@@ -126,7 +126,7 @@ pub fn palette(v: V) -> El {
             .radius(12.0)
             .clip_rounded(12.0)
             .role("dialog")
-            .label(if cmds { l.pick("Commands", "Comandi") } else { l.pick("Quick switcher", "Selettore rapido") })
+            .label(if cmds { l.t("ui.commands") } else { l.t("ui.quick_switcher") })
             .modal_tx(true, |s: &mut App, tx| s.close_palette(tx))
             .child(head)
             .child(scroller)

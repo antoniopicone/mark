@@ -152,9 +152,9 @@ fn lock_button(v: V) -> El {
     let l = v.lang();
     let open = v.s.active.as_deref().is_some_and(|a| v.s.note_unlocked(a));
     let help = if open {
-        l.pick("Lock now. The note needs its password again.", "Blocca ora. La nota richiederà di nuovo la password.")
+        l.t("ui.lock_now_the_note_needs_its_password_again")
     } else {
-        l.pick("Lock with a password", "Blocca con una password")
+        l.t("ui.lock_with_a_password")
     };
     row()
         .key("fmt-lock")
@@ -178,9 +178,9 @@ fn pin_button(v: V) -> El {
     let l = v.lang();
     let on = v.s.active.as_deref().is_some_and(|a| v.s.is_pinned(a));
     let help = if on {
-        l.pick("Unpin", "Rimuovi in evidenza")
+        l.t("ui.unpin")
     } else {
-        l.pick("Pin to the top of the tree", "Metti in evidenza in cima")
+        l.t("ui.pin_to_the_top_of_the_tree")
     };
     row()
         .key("fmt-pin")
@@ -234,23 +234,23 @@ fn toolbar(v: V) -> El {
         // the caret to the end of the note.
         .on_press(|_: &mut App| {})
         .role("toolbar")
-        .label(l.pick("Formatting", "Formattazione"))
-        .child(btn("fmt-bold", &BOLD, format!("{} ({})", l.pick("Bold", "Grassetto"), k(&["Mod", "B"])), Fmt::Bold))
-        .child(btn("fmt-italic", &ITALIC, format!("{} ({})", l.pick("Italic", "Corsivo"), k(&["Mod", "I"])), Fmt::Italic))
-        .child(btn("fmt-strike", &STRIKE, l.pick("Strikethrough", "Barrato").into(), Fmt::Strike))
-        .child(btn("fmt-heading", &HEADING, l.pick("Heading", "Titolo").into(), Fmt::Heading))
+        .label(l.t("ui.formatting"))
+        .child(btn("fmt-bold", &BOLD, format!("{} ({})", l.t("ui.bold"), k(&["Mod", "B"])), Fmt::Bold))
+        .child(btn("fmt-italic", &ITALIC, format!("{} ({})", l.t("ui.italic"), k(&["Mod", "I"])), Fmt::Italic))
+        .child(btn("fmt-strike", &STRIKE, l.t("ui.strikethrough").into(), Fmt::Strike))
+        .child(btn("fmt-heading", &HEADING, l.t("ui.heading").into(), Fmt::Heading))
         .child(sep("sep-1"))
-        .child(btn("fmt-link", &LINK, format!("{} ({})", l.pick("Link", "Link"), k(&["Mod", "K"])), Fmt::Link))
-        .child(btn("fmt-wiki", &WIKI, l.pick("Note link", "Link a nota").into(), Fmt::Wiki))
+        .child(btn("fmt-link", &LINK, format!("{} ({})", l.t("ui.link"), k(&["Mod", "K"])), Fmt::Link))
+        .child(btn("fmt-wiki", &WIKI, l.t("ui.note_link").into(), Fmt::Wiki))
         .child(sep("sep-2"))
-        .child(btn("fmt-bullets", &BULLETS, l.pick("Bulleted list", "Elenco puntato").into(), Fmt::Bullet))
-        .child(btn("fmt-numbers", &NUMBERS, l.pick("Numbered list", "Elenco numerato").into(), Fmt::Number))
-        .child(btn("fmt-task", &TASK, l.pick("Task", "Attività").into(), Fmt::Task))
-        .child(btn("fmt-quote", &QUOTE, l.pick("Quote", "Citazione").into(), Fmt::Quote))
-        .child(btn("fmt-code", &CODE, l.pick("Code", "Codice").into(), Fmt::Code))
-        .child(btn("fmt-math", &MATH, format!("{} ({})", l.pick("LaTeX math", "Formula LaTeX"), k(&["Mod", "Shift", "M"])), Fmt::Math))
+        .child(btn("fmt-bullets", &BULLETS, l.t("ui.bulleted_list").into(), Fmt::Bullet))
+        .child(btn("fmt-numbers", &NUMBERS, l.t("ui.numbered_list").into(), Fmt::Number))
+        .child(btn("fmt-task", &TASK, l.t("ui.task").into(), Fmt::Task))
+        .child(btn("fmt-quote", &QUOTE, l.t("ui.quote").into(), Fmt::Quote))
+        .child(btn("fmt-code", &CODE, l.t("ui.code").into(), Fmt::Code))
+        .child(btn("fmt-math", &MATH, format!("{} ({})", l.t("ui.latex_math"), k(&["Mod", "Shift", "M"])), Fmt::Math))
         .child(sep("sep-3"))
-        .child(icon_button(p, "fmt-image", &IMAGE, 16.0, &format!("{} ({})", l.pick("Insert an image", "Inserisci un'immagine"), k(&["Mod", "Shift", "I"]))).on_press_tx(|s: &mut App, tx| s.pick_image(tx)));
+        .child(icon_button(p, "fmt-image", &IMAGE, 16.0, &format!("{} ({})", l.t("ui.insert_an_image"), k(&["Mod", "Shift", "I"]))).on_press_tx(|s: &mut App, tx| s.pick_image(tx)));
     // Only macOS and Omarchy have dictation that the button can start.
     let bar = match v.s.dictation.kind {
         Some(kind) => bar.child(icon_button(p, "fmt-dictate", &MIC, 16.0, kind.help(l)).on_press_tx(|s: &mut App, tx| s.dictate(tx))),
@@ -279,8 +279,8 @@ fn crumb(v: V) -> El {
                 .radius(5.0)
                 .hover(p.hover)
                 .role("button")
-                .label(v.lang().pick("Rename note", "Rinomina nota"))
-                .help(v.lang().pick("Rename note", "Rinomina nota"))
+                .label(v.lang().t("ui.rename_note"))
+                .help(v.lang().t("ui.rename_note"))
                 .cursor(rune::Cursor::Text)
                 .on_press_tx(|s: &mut App, tx| s.start_rename(tx))
                 .child(label(md::base(&active), style, p.ink2))
@@ -394,9 +394,9 @@ fn source(v: V) -> El {
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .color(Color::TRANSPARENT)
         .caret(p.acc, p.sel_editor)
-        .placeholder(l.pick("Start writing…", "Inizia a scrivere…"), theme::hex("#9a9184"))
+        .placeholder(l.t("ui.start_writing"), theme::hex("#9a9184"))
         .spellcheck(s.settings().spellcheck)
-        .label(l.pick("Note", "Nota"))
+        .label(l.t("ui.note"))
         .on_edit(|s: &mut App| s.cur_edit())
         .on_input_change(|s: &mut App, tx: &mut Tx| {
             s.after_edit();
@@ -770,10 +770,10 @@ fn no_tab(v: V) -> El {
     let p = v.p;
     let l = v.lang();
     let hints: [(&str, &[&str], fn(&mut App, &mut Tx)); 4] = [
-        (l.pick("Open a note", "Apri una nota"), &["Mod", "O"], |s, tx| s.open_palette(crate::app::PalMode::Files, tx)),
-        (l.pick("New note", "Nuova nota"), &["Mod", "N"], |s, tx| s.new_note(None, tx)),
-        (l.pick("All commands", "Tutti i comandi"), &["Mod", "P"], |s, tx| s.open_palette(crate::app::PalMode::Commands, tx)),
-        (l.pick("Search", "Cerca"), &["Mod", "Shift", "F"], |s, tx| s.open_search(tx)),
+        (l.t("ui.open_a_note"), &["Mod", "O"], |s, tx| s.open_palette(crate::app::PalMode::Files, tx)),
+        (l.t("ui.new_note"), &["Mod", "N"], |s, tx| s.new_note(None, tx)),
+        (l.t("ui.all_commands"), &["Mod", "P"], |s, tx| s.open_palette(crate::app::PalMode::Commands, tx)),
+        (l.t("ui.search"), &["Mod", "Shift", "F"], |s, tx| s.open_search(tx)),
     ];
     let mut c = col().key("hints").w(260.0).gap(12.0);
     for (i, (lbl, keys, run)) in hints.into_iter().enumerate() {
@@ -805,7 +805,7 @@ fn empty_vault(v: V) -> El {
         .max_w(380.0)
         .gap(14.0)
         .items_start()
-        .child(label(l.pick("Nothing here yet.", "Ancora nulla qui."), theme::serif(32.0, 400.0).lh(32.0 * 1.15), p.ink))
+        .child(label(l.t("ui.nothing_here_yet"), theme::serif(32.0, 400.0).lh(32.0 * 1.15), p.ink))
         .child(text(md::pretty(&desc)).font(sans(14.0, 400.0).lh(14.0 * 1.6)).color(p.ink2).wrap())
         .child(
             row()
@@ -820,7 +820,7 @@ fn empty_vault(v: V) -> El {
                 .hover(p.button_hover)
                 .role("button")
                 .on_press_tx(|s: &mut App, tx| s.new_note(None, tx))
-                .child(label(l.pick("Create your first note", "Crea la tua prima nota"), sans(13.5, 500.0), p.on_acc))
+                .child(label(l.t("ui.create_your_first_note"), sans(13.5, 500.0), p.on_acc))
                 .child(label(k(&["Mod", "N"]), mono(11.0, 400.0), p.on_acc.alpha(0.8))),
         )
 }

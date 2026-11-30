@@ -90,7 +90,7 @@ impl App {
             return;
         }
         if pass != repeat {
-            self.lock_dialog = Some(self.lang().pick("The two passwords are not the same.", "Le due password non coincidono.").into());
+            self.lock_dialog = Some(self.lang().t("ui.the_two_passwords_are_not_the_same").into());
             return;
         }
         let Some(a) = self.active.clone() else { return };
