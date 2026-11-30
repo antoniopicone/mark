@@ -250,7 +250,7 @@ fn block(v: V, look: &Look, names: &md::Names, b: Block) -> (f32, f32, El) {
             }
             (em * 0.4, em * 0.95, c)
         }
-        Block::Pre { line, text: t } => (em * 1.2, em * 1.3, source_block(p, look, t).key(format!("pv-{line}"))),
+        Block::Pre { line, lang, text: t } => (em * 1.2, em * 1.3, source_block(p, look, &lang, t).key(format!("pv-{line}"))),
         Block::Mermaid { line, text: t } => (em * 1.2, em * 1.3, diagram(v, look, t).key(format!("pv-{line}"))),
         Block::Math { line, text: t } => {
             let rendered = crate::latex::render(&t);
@@ -431,16 +431,14 @@ fn table(v: V, look: &Look, names: &md::Names, line: usize, align: &[md::Align],
     col().key(key).w_full().scroll_x().scroll_edge_fade(32.0).child(t)
 }
 
-/// The source of a code block, which scrolls sideways.
-fn source_block(p: &Pal, look: &Look, t: String) -> El {
+/// The source of a code block, in the colours of its language. It scrolls sideways.
+fn source_block(p: &Pal, look: &Look, lang: &str, t: String) -> El {
     let em = look.size;
     let style = TextStyle::new((em * 0.74).round(), 400.0).family(look.mono).lh((em * 0.74).round() * 1.65);
-    el()
-        .w_full()
-        .radius(8.0)
-        .fill(p.code)
-        .scroll_x()
-        .child(el().py(14.0).px(18.0).child(text(if t.is_empty() { " ".into() } else { t }).font(style).color(p.ink2)))
+    let spans = crate::highlight::spans(p, &crate::highlight::tokens(lang, &t));
+    let shown = if t.is_empty() { " ".into() } else { t };
+    let code = if spans.is_empty() { text(shown) } else { rich(shown, spans) };
+    el().w_full().radius(8.0).fill(p.code).scroll_x().child(el().py(14.0).px(18.0).child(code.font(style).color(p.ink2)))
 }
 
 /// A Mermaid diagram at its own size, or narrower to fit the column. One that can't be drawn
@@ -465,7 +463,7 @@ fn diagram(v: V, look: &Look, source: String) -> El {
                 .w_full()
                 .gap(8.0)
                 .child(label(msg, theme::sans(look.size * 0.8, 400.0), p.err).wrap().w_full())
-                .child(source_block(p, look, source))
+                .child(source_block(p, look, "", source))
         }
     }
 }

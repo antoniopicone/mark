@@ -20,6 +20,7 @@ mod mcp;
 mod md;
 mod mermaid;
 mod open;
+mod highlight;
 mod pins;
 mod sample;
 mod store;

@@ -997,7 +997,8 @@ pub struct Item {
 pub enum Block {
     /// A line of nothing but images.
     Image { line: usize, images: Vec<Img> },
-    Pre { line: usize, text: String },
+    /// A fenced code block, with the language its fence names (empty for none).
+    Pre { line: usize, lang: String, text: String },
     /// A fenced code block marked `mermaid`: a diagram.
     Mermaid { line: usize, text: String },
     /// A display LaTeX math block (`$$...$$`).
@@ -1203,7 +1204,7 @@ pub fn blocks(text: &str) -> Vec<Block> {
             }
             i += 1;
             let text = buf.join("\n");
-            out.push(if mermaid { Block::Mermaid { line: start, text } } else { Block::Pre { line: start, text } });
+            out.push(if mermaid { Block::Mermaid { line: start, text } } else { Block::Pre { line: start, lang: crate::highlight::fence_lang(ln).to_string(), text } });
             continue;
         }
         if let Some(inner) = single_line_math_block(ln) {
