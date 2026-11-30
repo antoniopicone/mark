@@ -448,7 +448,7 @@ fn source_block(p: &Pal, look: &Look, t: String) -> El {
 fn diagram(v: V, look: &Look, source: String) -> El {
     let p = v.p;
     let l = v.lang();
-    let alt = l.pick("Mermaid diagram", "Diagramma Mermaid");
+    let alt = l.t("ui.mermaid_diagram");
     match v.s.diagrams.get(&source, crate::mermaid::Colors::of(p), theme::scale()) {
         crate::mermaid::Diagram::Ready(image, [w, h]) => {
             // The box has the diagram's shape before its pixels arrive, so nothing below moves.
@@ -500,7 +500,7 @@ fn picture(v: V, img: &md::Img, look: &Look) -> El {
             crate::i18n::Lang::It => format!("Nessuna immagine in {src}"),
         })),
     };
-    let alt = if img.alt.is_empty() { l.pick("Image", "Immagine").to_string() } else { img.alt.clone() };
+    let alt = if img.alt.is_empty() { l.t("ui.image").to_string() } else { img.alt.clone() };
     match handle {
         Some(Ok(i)) if i.error().is_some() => {
             let err = i.error().map_or("", |e| e.0.as_str());

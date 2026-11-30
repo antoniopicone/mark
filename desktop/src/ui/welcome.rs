@@ -36,7 +36,7 @@ pub fn welcome(v: V) -> El {
         .gap(12.0)
         .child(lockup)
         .child(label(
-            l.pick("A plain editor for folders of Markdown files.", "Un editor essenziale per cartelle di file Markdown."),
+            l.t("ui.a_plain_editor_for_folders_of_markdown_files"),
             mono(12.5, 400.0).lh(20.0),
             p.mute,
         ));
@@ -48,8 +48,8 @@ pub fn welcome(v: V) -> El {
             .child(card(
                 v,
                 "create",
-                l.pick("Create a new folder", "Crea una nuova cartella"),
-                l.pick("Start an empty notebook anywhere on your disk.", "Inizia un taccuino vuoto ovunque sul disco."),
+                l.t("ui.create_a_new_folder"),
+                l.t("ui.start_an_empty_notebook_anywhere_on_your_disk"),
                 |s, tx| {
                     let mut e = rune::TextEdit::new("");
                     e.focused = true;
@@ -60,8 +60,8 @@ pub fn welcome(v: V) -> El {
             .child(card(
                 v,
                 "open",
-                l.pick("Open a folder…", "Apri una cartella…"),
-                l.pick("Use any folder of .md files you already have.", "Usa qualsiasi cartella di file .md già presente."),
+                l.t("ui.open_a_folder"),
+                l.t("ui.use_any_folder_of_md_files_you_already_have"),
                 |s, tx| s.open_folder_dialog(tx),
             )),
         Some(edit) => {
@@ -73,7 +73,7 @@ pub fn welcome(v: V) -> El {
                 .border(1.0, p.line)
                 .border_layout()
                 .radius(10.0)
-                .child(label(l.pick("folder name", "nome cartella"), mono(11.0, 400.0), p.mute))
+                .child(label(l.t("ui.folder_name"), mono(11.0, 400.0), p.mute))
                 .child(
                     row()
                         .key("new-vault-box")
@@ -90,7 +90,7 @@ pub fn welcome(v: V) -> El {
                                 .single_line()
                                 .grow(1.0)
                                 .color(p.ink)
-                                .placeholder(l.pick("My notes", "Le mie note"), crate::theme::hex("#9a9184"))
+                                .placeholder(l.t("ui.my_notes"), crate::theme::hex("#9a9184"))
                                 .caret(p.ink, p.sel)
                                 .on_edit(|s: &mut App| s.creating.get_or_insert_with(|| rune::TextEdit::new("")))
                                 .on_submit(|s: &mut App, tx| s.create_vault(tx)),
@@ -114,18 +114,18 @@ pub fn welcome(v: V) -> El {
                                 .hover(p.hover)
                                 .role("button")
                                 .on_press(|s: &mut App| s.creating = None)
-                                .child(label(l.pick("Cancel", "Annulla"), sans(13.0, 400.0), p.ink2)),
+                                .child(label(l.t("ui.cancel"), sans(13.0, 400.0), p.ink2)),
                         )
-                        .child(primary_button(p, "create-go", l.pick("Create", "Crea"), 32.0, 16.0, 13.0, |s, tx| s.create_vault(tx))),
+                        .child(primary_button(p, "create-go", l.t("ui.create"), 32.0, 16.0, 13.0, |s, tx| s.create_vault(tx))),
                 )
         }
     };
 
-    let mut recent = col().key("recent").gap(2.0).child(label(l.pick("recent", "recenti"), mono(11.0, 400.0), p.mute).pb(8.0));
+    let mut recent = col().key("recent").gap(2.0).child(label(l.t("ui.recent"), mono(11.0, 400.0), p.mute).pb(8.0));
     let name_style = sans(14.0, 500.0);
     let small = mono(11.5, 400.0);
     let shift = baseline_shift(name_style, small);
-    let forget_lbl = l.pick("Remove from recent", "Rimuovi dai recenti");
+    let forget_lbl = l.t("ui.remove_from_recent");
     for (i, r) in s.persist.vaults.iter().enumerate() {
         let n = s.counts.get(&r.path).copied().unwrap_or(0);
         let path = r.path.clone();

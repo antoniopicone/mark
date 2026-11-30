@@ -49,8 +49,8 @@ pub fn panel(v: V) -> El {
         .mt(56.0)
         .gap(10.0)
         .child(icon(&LOCK, 28.0).color(p.mute).mb(6.0))
-        .child(label(l.pick("This note is locked.", "Questa nota è bloccata."), sans(17.0, 600.0), p.ink))
-        .child(label(l.pick("Enter the password to read and edit it.", "Inserisci la password per leggerla e modificarla."), sans(13.0, 400.0).lh(13.0 * 1.45), p.mute).wrap())
+        .child(label(l.t("ui.this_note_is_locked"), sans(17.0, 600.0), p.ink))
+        .child(label(l.t("ui.enter_the_password_to_read_and_edit_it"), sans(13.0, 400.0).lh(13.0 * 1.45), p.mute).wrap())
         .child(
             row()
                 .w_full()
@@ -58,7 +58,7 @@ pub fn panel(v: V) -> El {
                 .mt(8.0)
                 .center_y()
                 .child(el().grow(1.0).min_w(0.0).child(password(v, "unlock-pass", "Password", err.is_some(), |s, tx| s.unlock(tx))))
-                .child(primary_button(p, "unlock", l.pick("Unlock", "Sblocca"), 32.0, 14.0, 13.0, |s, tx| s.unlock(tx))),
+                .child(primary_button(p, "unlock", l.t("ui.unlock"), 32.0, 14.0, 13.0, |s, tx| s.unlock(tx))),
         );
     if let Some(e) = err {
         c = c.child(label(e, sans(12.5, 400.0), p.err).wrap());
@@ -75,7 +75,7 @@ pub fn dialog(v: V) -> El {
     let field = |key: &'static str, title: &str, ph: &'static str| {
         col().w_full().gap(6.0).child(label(title, sans(12.5, 500.0), p.ink2)).child(password(v, key, ph, err.is_some(), |s, tx| s.lock_note(tx)))
     };
-    let title = l.pick("Lock this note", "Blocca questa nota");
+    let title = l.t("ui.lock_this_note");
     let mut panel = col()
         .key("lock-dialog")
         .w(400.0)
@@ -95,18 +95,15 @@ pub fn dialog(v: V) -> El {
                 .child(label(title, sans(14.0, 500.0), p.ink))
                 .child(
                     label(
-                        l.pick(
-                            "Mark encrypts the note with this password. If you forget it, nobody can open the note.",
-                            "Mark cifra la nota con questa password. Se la dimentichi, nessuno potrà aprirla.",
-                        ),
+                        l.t("ui.mark_encrypts_the_note_with_this_password_if_you_forget_it_nobody_can_open_the_n"),
                         sans(12.5, 400.0).lh(12.5 * 1.45),
                         p.mute,
                     )
                     .wrap(),
                 ),
         )
-        .child(field("lock-pass", "Password", l.pick("At least 8 characters", "Almeno 8 caratteri")))
-        .child(field("lock-repeat", l.pick("Repeat password", "Ripeti password"), l.pick("The same password again", "Inserisci di nuovo la password")));
+        .child(field("lock-pass", "Password", l.t("ui.at_least_8_characters")))
+        .child(field("lock-repeat", l.t("ui.repeat_password"), l.t("ui.the_same_password_again")));
     if let Some(e) = err {
         panel = panel.child(label(e, sans(12.5, 400.0), p.err).wrap());
     }
@@ -116,8 +113,8 @@ pub fn dialog(v: V) -> El {
             .gap(8.0)
             .mt(4.0)
             .child(el().grow(1.0))
-            .child(outline_button(p, "lock-cancel", l.pick("Cancel", "Annulla"), 32.0, |s, _| s.lock_dialog = None))
-            .child(primary_button(p, "lock-ok", l.pick("Lock", "Blocca"), 32.0, 14.0, 13.0, |s, tx| s.lock_note(tx))),
+            .child(outline_button(p, "lock-cancel", l.t("ui.cancel"), 32.0, |s, _| s.lock_dialog = None))
+            .child(primary_button(p, "lock-ok", l.t("ui.lock"), 32.0, 14.0, 13.0, |s, tx| s.lock_note(tx))),
     );
     el().key("lock-layer").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).paint_order(60).fill(p.scrim_settings).center().child(panel)
 }

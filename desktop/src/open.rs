@@ -102,7 +102,7 @@ impl App {
                     self.open_vault(dir.clone(), tx);
                 }
             } else if !paths.is_empty() {
-                self.notice = Some(self.lang().pick("Mark opens folders and .md files.", "Mark apre cartelle e file .md.").into());
+                self.notice = Some(self.lang().t("ui.mark_opens_folders_and_md_files").into());
             }
             return;
         };

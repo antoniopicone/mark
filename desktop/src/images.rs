@@ -198,11 +198,11 @@ impl App {
     pub fn insert_images(&mut self, paths: &[PathBuf], tx: &mut Tx) -> bool {
         let Some(root) = self.vault.as_ref().map(|v| v.path.clone()) else { return false };
         if self.active.is_none() {
-            self.notice = Some(self.lang().pick("Open a note first, then add the image to it.", "Apri prima una nota, poi aggiungi l'immagine.").into());
+            self.notice = Some(self.lang().t("ui.open_a_note_first_then_add_the_image_to_it").into());
             return false;
         }
         if self.active.as_deref().is_some_and(|a| self.note_locked(a)) {
-            self.notice = Some(self.lang().pick("Unlock the note first, then add the image to it.", "Sblocca prima la nota, poi aggiungi l'immagine.").into());
+            self.notice = Some(self.lang().t("ui.unlock_the_note_first_then_add_the_image_to_it").into());
             return false;
         }
         let images: Vec<&PathBuf> = paths.iter().filter(|p| md::is_image(&p.to_string_lossy())).collect();
@@ -210,10 +210,7 @@ impl App {
             if !paths.is_empty() {
                 self.notice = Some(
                     self.lang()
-                        .pick(
-                            "Only images can go into a note: PNG, JPEG, GIF, WebP, BMP, SVG or AVIF.",
-                            "Puoi inserire solo immagini in una nota: PNG, JPEG, GIF, WebP, BMP, SVG o AVIF.",
-                        )
+                        .t("ui.only_images_can_go_into_a_note_png_jpeg_gif_webp_bmp_svg_or_avif")
                         .into(),
                 );
             }
@@ -317,11 +314,11 @@ impl App {
         }
         let lang = self.lang();
         let options = FileDialogOptions {
-            title: lang.pick("Insert an image", "Inserisci un'immagine").into(),
+            title: lang.t("ui.insert_an_image").into(),
             directory: Some(crate::store::documents_dir()),
             ..Default::default()
         }
-        .filter(lang.pick("Images", "Immagini"), &md::IMAGE_EXT);
+        .filter(lang.t("ui.images"), &md::IMAGE_EXT);
         tx.open_file(options, |s: &mut App, result, tx| match result {
             Ok(Some(path)) => {
                 s.insert_images(&[path], tx);

@@ -143,7 +143,7 @@ impl App {
             return;
         }
         self.sync.manual = true;
-        self.sync_status = SyncStatus::Testing { msg: self.lang().pick("Syncing…", "Sincronizzazione…").into() };
+        self.sync_status = SyncStatus::Testing { msg: self.lang().t("ui.syncing").into() };
         self.start_sync();
     }
 
@@ -184,7 +184,7 @@ impl App {
         let Some(r) = self.remote() else { return };
         let notes = self.files().len();
         let before = self.settings().sync.last_sync.is_some();
-        self.sync_status = SyncStatus::Testing { msg: self.lang().pick("Connecting…", "Connessione…").into() };
+        self.sync_status = SyncStatus::Testing { msg: self.lang().t("ui.connecting").into() };
         self.sync.test = Some(Job::spawn(self.waker.clone(), move || super::test(&r, notes, before)));
     }
 
@@ -426,17 +426,17 @@ impl App {
         }
         let lang = self.lang();
         if self.sync_held() {
-            return Some((lang.pick("sync off for this folder", "sincronizzazione disattivata qui").into(), false, false));
+            return Some((lang.t("ui.sync_off_for_this_folder").into(), false, false));
         }
         if self.sync.busy() {
-            return Some((lang.pick("syncing…", "sincronizzazione…").into(), true, false));
+            return Some((lang.t("ui.syncing").into(), true, false));
         }
         if let Some(e) = &self.sync.error {
             let _ = e;
-            return Some((lang.pick("sync failed", "errore sincronizzazione").into(), false, true));
+            return Some((lang.t("ui.sync_failed").into(), false, true));
         }
         let lbl = match sy.last_sync {
-            None => lang.pick("not synced yet", "non ancora sincronizzato").to_string(),
+            None => lang.t("ui.not_synced_yet").to_string(),
             Some(t) => match lang {
                 crate::i18n::Lang::En => format!("synced {}", ago_lang(t, lang)),
                 crate::i18n::Lang::It => format!("sincronizzato {}", ago_lang(t, lang)),

@@ -21,7 +21,7 @@ pub fn settings(v: V) -> El {
         .py(18.0)
         .px(10.0)
         .fill(p.side)
-        .child(text(l.pick("settings", "impostazioni")).font(mono(11.0, 400.0)).color(p.mute).px(10.0).pb(10.0));
+        .child(text(l.t("ui.settings")).font(mono(11.0, 400.0)).color(p.mute).px(10.0).pb(10.0));
     for (id, key_lbl) in SECS {
         let on = s.set_sec == id;
         let lbl = l.section_label(id);
@@ -45,7 +45,7 @@ pub fn settings(v: V) -> El {
     }
     let key_title = SECS.iter().find(|x| x.0 == s.set_sec).map_or("", |x| x.1);
     let title = l.section_label(s.set_sec);
-    let close_lbl = l.pick("Close", "Chiudi");
+    let close_lbl = l.t("ui.close");
     let head = row()
         .key("set-head")
         .h(58.0)
@@ -102,7 +102,7 @@ pub fn settings(v: V) -> El {
                 .radius(12.0)
                 .clip_rounded(12.0)
                 .role("dialog")
-                .label(l.pick("Settings", "Impostazioni"))
+                .label(l.t("ui.settings"))
                 .modal(true, |s: &mut App| s.settings_open = false)
                 .child(nav)
                 .child(content),
@@ -158,15 +158,9 @@ fn appearance(v: V) -> El {
     let theme_seg = |id: &'static str, lbl: &str| seg(lbl, set.theme == id, move |s, _| s.set_theme(id));
     let prev = |id: &'static str, lbl: &str| seg(lbl, set.preview_font == id, move |s, _| s.settings_mut().preview_font = id.into());
     let mode_desc = if theme::omarchy().is_some() {
-        l.pick(
-            "Match system follows the light or dark mode of your Omarchy theme.",
-            "Sistema segue la modalità chiara o scura del tuo tema Omarchy.",
-        )
+        l.t("ui.match_system_follows_the_light_or_dark_mode_of_your_omarchy_theme")
     } else {
-        l.pick(
-            "Match system follows the light or dark setting of your OS.",
-            "Sistema segue l'impostazione chiara o scura del sistema operativo.",
-        )
+        l.t("ui.match_system_follows_the_light_or_dark_setting_of_your_os")
     };
     col()
         .key("appearance")
@@ -174,22 +168,22 @@ fn appearance(v: V) -> El {
         .child(row_(
             v,
             "language",
-            l.pick("Language", "Lingua"),
-            Some(l.pick("System uses your OS language.", "Sistema usa la lingua del sistema operativo.")),
-            settings_seg(v.p, "lang-seg", vec![lang_seg("auto", l.pick("System", "Sistema")), lang_seg("en", "English"), lang_seg("it", "Italiano")]),
+            l.t("ui.language"),
+            Some(l.t("ui.system_uses_your_os_language")),
+            settings_seg(v.p, "lang-seg", vec![lang_seg("auto", l.t("ui.system")), lang_seg("en", "English"), lang_seg("it", "Italiano")]),
         ))
         .child(row_(
             v,
             "theme",
-            l.pick("Mode", "Modalità"),
+            l.t("ui.mode"),
             Some(mode_desc),
             settings_seg(
                 v.p,
                 "theme-seg",
                 vec![
-                    theme_seg("light", l.pick("Light", "Chiaro")),
-                    theme_seg("dark", l.pick("Dark", "Scuro")),
-                    theme_seg("system", l.pick("Match system", "Sistema")),
+                    theme_seg("light", l.t("ui.light")),
+                    theme_seg("dark", l.t("ui.dark")),
+                    theme_seg("system", l.t("ui.match_system")),
                 ],
             ),
         ))
@@ -199,8 +193,8 @@ fn appearance(v: V) -> El {
         .child(row_(
             v,
             "prev-font",
-            l.pick("Preview typeface", "Carattere anteprima"),
-            Some(l.pick("Used when reading a note in preview.", "Usato durante la lettura di una nota in anteprima.")),
+            l.t("ui.preview_typeface"),
+            Some(l.t("ui.used_when_reading_a_note_in_preview")),
             settings_seg(v.p, "prev-seg", vec![prev("serif", "Serif"), prev("sans", "Sans")]),
         ))
 }
@@ -281,9 +275,9 @@ fn theme_grid(v: V, dark: bool) -> El {
     }
     let l = v.lang();
     let (title, desc) = if dark {
-        (l.pick("Dark theme", "Tema scuro"), l.pick("Used in dark mode.", "Usato in modalità scura."))
+        (l.t("ui.dark_theme"), l.t("ui.used_in_dark_mode"))
     } else {
-        (l.pick("Light theme", "Tema chiaro"), l.pick("Used in light mode.", "Usato in modalità chiara."))
+        (l.t("ui.light_theme"), l.t("ui.used_in_light_mode"))
     };
     block(v, &format!("{slot}-theme"), title, Some(desc)).child(grid)
 }
@@ -326,7 +320,7 @@ fn accent_block(v: V) -> El {
                     .help(loc_name)
                     .on_press(move |s: &mut App| set_accent(s, ""))
                     .child(el().size(14.0, 14.0).radius(7.0).fill(own))
-                    .child(label(l.pick("Theme", "Tema"), sans(12.5, if on { 500.0 } else { 400.0 }), if on { p.ink } else { p.ink2 })),
+                    .child(label(l.t("ui.theme"), sans(12.5, if on { 500.0 } else { 400.0 }), if on { p.ink } else { p.ink2 })),
             );
             continue;
         }
@@ -355,8 +349,8 @@ fn accent_block(v: V) -> El {
             s.settings_mut().accent = if t.starts_with('#') { t } else { format!("#{t}") };
         }
     });
-    let custom = row().key("accent-custom").gap(10.0).center_y().mt(12.0).child(label(l.pick("Custom", "Personalizzato"), sans(12.5, 400.0), p.ink2)).child(el().w(120.0).child(field));
-    block(v, "accent", l.pick("Accent colour", "Colore d'accento"), Some(l.pick("Links, tags, buttons and the selection use it.", "Usato per link, tag, pulsanti e selezione.")))
+    let custom = row().key("accent-custom").gap(10.0).center_y().mt(12.0).child(label(l.t("ui.custom"), sans(12.5, 400.0), p.ink2)).child(el().w(120.0).child(field));
+    block(v, "accent", l.t("ui.accent_colour"), Some(l.t("ui.links_tags_buttons_and_the_selection_use_it")))
         .child(swatches.mt(14.0))
         .child(custom)
 }
@@ -389,8 +383,8 @@ fn editor(v: V) -> El {
                 tx.set_font_families("Instrument Sans", theme::editor_font(id).name);
             })
             .child(label(f.label, sans(11.5, 400.0), if on { p.acc } else { p.mute }))
-            .child(label(l.pick("## Field notes", "## Appunti"), rune::TextStyle::new(15.0, 400.0).family(f.family).lh(22.5), p.ink))
-            .child(label(l.pick("Rain until 14:00.", "Pioggia fino alle 14:00."), rune::TextStyle::new(13.0, 400.0).family(f.family).lh(19.5), p.ink2));
+            .child(label(l.t("ui.field_notes"), rune::TextStyle::new(15.0, 400.0).family(f.family).lh(22.5), p.ink))
+            .child(label(l.t("ui.rain_until_14_00"), rune::TextStyle::new(13.0, 400.0).family(f.family).lh(19.5), p.ink2));
         if on {
             b = b.box_shadow(rune::Shadow { x: 0.0, y: 0.0, blur: 0.0, spread: 1.0, color: p.acc, inset: false });
         }
@@ -405,7 +399,7 @@ fn editor(v: V) -> El {
             .radius(6.0)
             .hover(p.bg)
             .role("button")
-            .label(if d < 0 { l.pick("Smaller", "Più piccolo") } else { l.pick("Larger", "Più grande") })
+            .label(if d < 0 { l.t("ui.smaller") } else { l.t("ui.larger") })
             .on_press(move |s: &mut App| {
                 let n = (s.settings().size as i32 + d).clamp(12, 24) as u32;
                 s.settings_mut().size = n;
@@ -426,23 +420,23 @@ fn editor(v: V) -> El {
     let mut c = col()
         .key("editor-set")
         .w_full()
-        .child(block(v, "font", l.pick("Editor font", "Font dell'editor"), Some(l.pick("Monospaced, so Markdown syntax lines up as you type.", "A spaziatura fissa, così la sintassi Markdown resta allineata."))).child(cards))
-        .child(row_(v, "size", l.pick("Font size", "Dimensione carattere"), None, size_ctl))
+        .child(block(v, "font", l.t("ui.editor_font"), Some(l.t("ui.monospaced_so_markdown_syntax_lines_up_as_you_type"))).child(cards))
+        .child(row_(v, "size", l.t("ui.font_size"), None, size_ctl))
         .child(row_(
             v,
             "width",
-            l.pick("Line width", "Larghezza riga"),
-            Some(l.pick("Readable keeps lines to about 72 characters.", "Leggibile limita le righe a circa 72 caratteri.")),
-            settings_seg(p, "width-seg", vec![width("readable", l.pick("Readable", "Leggibile")), width("full", l.pick("Full width", "Tutta larghezza"))]),
+            l.t("ui.line_width"),
+            Some(l.t("ui.readable_keeps_lines_to_about_72_characters")),
+            settings_seg(p, "width-seg", vec![width("readable", l.t("ui.readable")), width("full", l.t("ui.full_width"))]),
         ));
     type Get = fn(&crate::store::Settings) -> bool;
     type Set = fn(&mut crate::store::Settings);
     let toggles: [(&str, &str, &str, Get, Set); 5] = [
-        ("toolbar", l.pick("Formatting toolbar", "Barra di formattazione"), l.pick("Buttons for bold, links, lists and images above the note.", "Pulsanti per grassetto, link, elenchi, formule e immagini."), |s| s.toolbar, |s| s.toolbar = !s.toolbar),
-        ("spell", l.pick("Spell check", "Controllo ortografico"), l.pick("Underline misspelled words while you type.", "Sottolinea gli errori di ortografia mentre scrivi."), |s| s.spellcheck, |s| s.spellcheck = !s.spellcheck),
-        ("lists", l.pick("Continue lists", "Continua elenchi"), l.pick("Pressing Enter in a list starts the next item.", "Premere Invio in un elenco crea la voce successiva."), |s| s.continue_lists, |s| s.continue_lists = !s.continue_lists),
-        ("dim", l.pick("Dim other paragraphs in focus mode", "Attenua gli altri paragrafi in modalità concentrazione"), l.pick("Only the paragraph you are writing stays at full strength.", "Solo il paragrafo che stai scrivendo resta a pieno contrasto."), |s| s.dim_focus, |s| s.dim_focus = !s.dim_focus),
-        ("typewriter", l.pick("Typewriter scrolling in focus mode", "Scorrimento macchina da scrivere"), l.pick("Keeps the line you are typing near the middle of the window.", "Mantiene la riga su cui scrivi al centro della finestra."), |s| s.typewriter, |s| s.typewriter = !s.typewriter),
+        ("toolbar", l.t("ui.formatting_toolbar"), l.t("ui.buttons_for_bold_links_lists_and_images_above_the_note"), |s| s.toolbar, |s| s.toolbar = !s.toolbar),
+        ("spell", l.t("ui.spell_check"), l.t("ui.underline_misspelled_words_while_you_type"), |s| s.spellcheck, |s| s.spellcheck = !s.spellcheck),
+        ("lists", l.t("ui.continue_lists"), l.t("ui.pressing_enter_in_a_list_starts_the_next_item"), |s| s.continue_lists, |s| s.continue_lists = !s.continue_lists),
+        ("dim", l.t("ui.dim_other_paragraphs_in_focus_mode"), l.t("ui.only_the_paragraph_you_are_writing_stays_at_full_strength"), |s| s.dim_focus, |s| s.dim_focus = !s.dim_focus),
+        ("typewriter", l.t("ui.typewriter_scrolling_in_focus_mode"), l.t("ui.keeps_the_line_you_are_typing_near_the_middle_of_the_window"), |s| s.typewriter, |s| s.typewriter = !s.typewriter),
     ];
     for (key, t, d, get, flip) in toggles {
         c = c.child(row_(v, key, t, Some(d), switch(p, &format!("{key}-switch"), get(set), t, move |s, _| flip(s.settings_mut()))));
@@ -469,13 +463,13 @@ fn files(v: V) -> El {
                 .grow(1.0)
                 .shrink()
                 .min_w(0.0)
-                .child(label(l.pick("Folder location", "Posizione cartella"), sans(14.0, 500.0), p.ink))
+                .child(label(l.t("ui.folder_location"), sans(14.0, 500.0), p.ink))
                 .child(text(path).font(mono(12.0, 400.0)).color(p.mute).wrap().wrap_anywhere().mt(4.0).w_full()),
         )
-        .child(outline_button(p, "switch", l.pick("Switch folder…", "Cambia cartella…"), 30.0, |s, tx| s.go_welcome(tx)));
+        .child(outline_button(p, "switch", l.t("ui.switch_folder"), 30.0, |s, tx| s.go_welcome(tx)));
     let cur = s.settings().new_folder.clone();
     let mut opts = row().key("folder-opts").w_full().flex_wrap().gap(6.0).mt(12.0);
-    let mut list = vec![(String::new(), l.pick("Folder root", "Cartella principale").to_string())];
+    let mut list = vec![(String::new(), l.t("ui.folder_root").to_string())];
     list.extend(s.folder_list().into_iter().map(|f| (f.clone(), format!("{f}/"))));
     for (i, (val, lbl)) in list.into_iter().enumerate() {
         let on = cur == val;
@@ -500,17 +494,17 @@ fn files(v: V) -> El {
         opts = opts.child(b);
     }
     let upd = s.settings().update_links;
-    let upd_lbl = l.pick("Update links when renaming", "Aggiorna i link alla rinomina");
+    let upd_lbl = l.t("ui.update_links_when_renaming");
     col()
         .key("files-set")
         .w_full()
         .child(loc)
-        .child(block(v, "new-in", l.pick("New notes go in", "Destinazione nuove note"), Some(l.pick("Notes created from links and the switcher land here too.", "Anche le note create dai link e dal selettore rapido vanno qui."))).child(opts))
+        .child(block(v, "new-in", l.t("ui.new_notes_go_in"), Some(l.t("ui.notes_created_from_links_and_the_switcher_land_here_too"))).child(opts))
         .child(row_(
             v,
             "links",
             upd_lbl,
-            Some(l.pick("Rewrites [[links]] in other notes so they still point to the renamed file.", "Riscrive i [[link]] nelle altre note affinché puntino al file rinominato.")),
+            Some(l.t("ui.rewrites_links_in_other_notes_so_they_still_point_to_the_renamed_file")),
             switch(p, "links-switch", upd, upd_lbl, |s, _| {
                 let u = s.settings().update_links;
                 s.settings_mut().update_links = !u;
@@ -519,9 +513,9 @@ fn files(v: V) -> El {
         .child(row_(
             v,
             "sample",
-            l.pick("Sample notes", "Note di esempio"),
-            Some(l.pick("Put Field Notes back the way it started.", "Ripristina la cartella Field Notes allo stato iniziale.")),
-            outline_button(p, "restore", l.pick("Restore", "Ripristina"), 30.0, |s, tx| s.reset_sample(tx)),
+            l.t("ui.sample_notes"),
+            Some(l.t("ui.put_field_notes_back_the_way_it_started")),
+            outline_button(p, "restore", l.t("ui.restore"), 30.0, |s, tx| s.reset_sample(tx)),
         ))
         .child(updates(v))
 }
@@ -541,11 +535,11 @@ fn updates(v: V) -> El {
         desc = format!("{desc} {m}");
     }
     let now = if s.update.checking() {
-        l.pick("Checking…", "Controllo…")
+        l.t("ui.checking")
     } else {
-        l.pick("Check now", "Controlla ora")
+        l.t("ui.check_now")
     };
-    let chk_lbl = l.pick("Check for updates", "Controlla aggiornamenti");
+    let chk_lbl = l.t("ui.check_for_updates");
     let control = row()
         .key("update-controls")
         .gap(12.0)
@@ -562,26 +556,26 @@ fn keys(v: V) -> El {
     let p = v.p;
     let l = v.lang();
     let rows: [(&str, &[&str]); 13] = [
-        (l.pick("Quick switcher", "Selettore rapido"), &["Mod", "O"]),
-        (l.pick("Command palette", "Palette comandi"), &["Mod", "P"]),
-        (l.pick("New note", "Nuova nota"), &["Mod", "N"]),
-        (l.pick("Source / preview", "Sorgente / anteprima"), &["Mod", "E"]),
-        (l.pick("Search all notes", "Cerca in tutte le note"), &["Mod", "Shift", "F"]),
-        (l.pick("Focus mode", "Modalità concentrazione"), &["Mod", "."]),
-        (l.pick("Toggle sidebar", "Mostra/nascondi barra laterale"), &["Mod", "\\"]),
-        (l.pick("Settings", "Impostazioni"), &["Mod", ","]),
-        (l.pick("Bold", "Grassetto"), &["Mod", "B"]),
-        (l.pick("Italic", "Corsivo"), &["Mod", "I"]),
-        (l.pick("Link", "Link"), &["Mod", "K"]),
-        (l.pick("LaTeX math", "Formula LaTeX"), &["Mod", "Shift", "M"]),
-        (l.pick("Insert an image", "Inserisci un'immagine"), &["Mod", "Shift", "I"]),
+        (l.t("ui.quick_switcher"), &["Mod", "O"]),
+        (l.t("ui.command_palette"), &["Mod", "P"]),
+        (l.t("ui.new_note"), &["Mod", "N"]),
+        (l.t("ui.source_preview"), &["Mod", "E"]),
+        (l.t("ui.search_all_notes"), &["Mod", "Shift", "F"]),
+        (l.t("ui.focus_mode"), &["Mod", "."]),
+        (l.t("ui.toggle_sidebar"), &["Mod", "\\"]),
+        (l.t("ui.settings"), &["Mod", ","]),
+        (l.t("ui.bold"), &["Mod", "B"]),
+        (l.t("ui.italic"), &["Mod", "I"]),
+        (l.t("ui.link"), &["Mod", "K"]),
+        (l.t("ui.latex_math"), &["Mod", "Shift", "M"]),
+        (l.t("ui.insert_an_image"), &["Mod", "Shift", "I"]),
     ];
     let mut c = col().key("keys").w_full();
     let mut all: Vec<(String, String)> = rows.iter().map(|(lbl, ks)| (lbl.to_string(), k(ks))).collect();
     if !cfg!(target_os = "macos") {
-        all.push((l.pick("Quit", "Esci").into(), k(&["Mod", "Q"])));
+        all.push((l.t("ui.quit").into(), k(&["Mod", "Q"])));
     }
-    all.push((l.pick("Follow a [[link]]", "Segui un [[link]]").into(), mod_click_lang(l)));
+    all.push((l.t("ui.follow_a_link").into(), mod_click_lang(l)));
     for (i, (l, kb)) in all.into_iter().enumerate() {
         c = c.child(
             row()

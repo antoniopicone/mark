@@ -589,7 +589,7 @@ impl App {
             if want && port.is_none() {
                 let msg = Some(
                     self.lang()
-                        .pick("not running · the port must be a number from 1 to 65535", "non attivo · la porta deve essere un numero da 1 a 65535")
+                        .t("ui.not_running_the_port_must_be_a_number_from_1_to_65535")
                         .to_string(),
                 );
                 let changed = self.mcp_http_error != msg;
@@ -788,7 +788,7 @@ impl App {
     }
 
     pub fn open_folder_dialog(&mut self, tx: &mut Tx) {
-        let title = self.lang().pick("Open a folder of notes", "Apri una cartella di note").into();
+        let title = self.lang().t("ui.open_a_folder_of_notes").into();
         let options = FileDialogOptions { title, directory: Some(store::documents_dir()), ..Default::default() };
         tx.open_folder(options, |s: &mut App, result, tx| match result {
             Ok(Some(path)) => s.open_vault(path, tx),
@@ -820,7 +820,7 @@ impl App {
 
     pub fn new_vault_path(&self) -> PathBuf {
         let name = self.creating.as_ref().map_or("", |e| e.text.trim());
-        let fallback = self.lang().pick("Untitled notebook", "Taccuino senza titolo");
+        let fallback = self.lang().t("ui.untitled_notebook");
         let name = md::clean_name(if name.is_empty() { fallback } else { name });
         store::documents_dir().join(name)
     }

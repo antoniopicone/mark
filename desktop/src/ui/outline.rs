@@ -26,7 +26,7 @@ pub fn outline(v: V) -> El {
         Some(v.prev_head.min(heads.len() - 1))
     };
     let min_lv = heads.iter().map(|h| h.level).min().unwrap_or(6);
-    let mut c = col().key("outline-list").w_full().pt(24.0).px(10.0).pb(24.0).child(text(l.pick("outline", "struttura")).font(mono(11.0, 400.0)).color(p.mute).px(10.0).pb(8.0));
+    let mut c = col().key("outline-list").w_full().pt(24.0).px(10.0).pb(24.0).child(text(l.t("ui.outline")).font(mono(11.0, 400.0)).color(p.mute).px(10.0).pb(8.0));
     for (i, h) in heads.iter().enumerate() {
         let on = cur == Some(i);
         let line = h.line;
@@ -48,9 +48,9 @@ pub fn outline(v: V) -> El {
         );
     }
     if heads.is_empty() {
-        c = c.child(label(l.pick("No headings in this note.", "Nessun titolo in questa nota."), sans(12.5, 400.0), p.mute).py(2.0).px(10.0));
+        c = c.child(label(l.t("ui.no_headings_in_this_note"), sans(12.5, 400.0), p.mute).py(2.0).px(10.0));
     }
-    c = c.child(text(l.pick("linked from", "collegamenti")).font(mono(11.0, 400.0)).color(p.mute).pt(26.0).px(10.0).pb(8.0));
+    c = c.child(text(l.t("ui.linked_from")).font(mono(11.0, 400.0)).color(p.mute).pt(26.0).px(10.0).pb(8.0));
     let mut back = s.active.as_ref().map(|a| md::backlinks(s.files(), a)).unwrap_or_default();
     if let Some(vault) = &s.vault {
         back.sort_by_key(|(p, _)| (vault.born.get(p).copied().unwrap_or(u128::MAX), p.clone()));
@@ -76,7 +76,7 @@ pub fn outline(v: V) -> El {
         );
     }
     if back.is_empty() {
-        c = c.child(text(l.pick("No notes link here yet.", "Nessuna nota punta qui.")).font(sans(12.5, 400.0).lh(12.5 * 1.45)).color(p.mute).py(2.0).px(10.0));
+        c = c.child(text(l.t("ui.no_notes_link_here_yet")).font(sans(12.5, 400.0).lh(12.5 * 1.45)).color(p.mute).py(2.0).px(10.0));
     }
     col().key("outline").w(236.0).h_full().min_h(0.0).border_sides([0.0, 0.0, 0.0, 1.0], p.line).border_layout().scroll(ScrollSpec { stick_bottom: false }).child(c)
 }
@@ -95,7 +95,7 @@ pub fn status(v: V) -> El {
     let style = mono(11.5, 400.0);
     let preview = s.mode == Mode::Preview;
     let pos_label = if preview {
-        l.pick("preview", "anteprima").to_string()
+        l.t("ui.preview").to_string()
     } else if !sel.is_empty() {
         match l {
             crate::i18n::Lang::En => format!("{} selected", l.group(sel.chars().count())),
