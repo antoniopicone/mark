@@ -334,6 +334,8 @@ fn source(v: V) -> El {
     let theme_id = (v.dark, s.settings().font.clone(), s.settings().size, s.names_gen);
     // A line is a table row only with the lines around it, so the table parts come first.
     let tables = md::table_lines(doc);
+    // A line of code takes its colours from its whole block, as a comment can span lines.
+    let code_lines = crate::highlight::note_lines(doc);
     for (i, ln) in doc.split('\n').enumerate() {
         let is_f = !math_fence && md::is_fence(ln);
         let in_code = is_f || fence;
@@ -342,12 +344,17 @@ fn source(v: V) -> El {
         let in_math = !in_code && (is_mf || math_fence || single_math);
         let opacity = dim.map(|(a, b)| if i < a || i > b { 0.28f32 } else { 1.0 });
         let table = tables.get(i).copied().flatten();
-        let version = (ln, in_code, is_f, in_math, is_mf, single_math, table, opacity.map(f32::to_bits), &theme_id);
+        let code_toks = code_lines.get(&i);
+        let version = (ln, code_toks, in_code, is_f, in_math, is_mf, single_math, table, opacity.map(f32::to_bits), &theme_id);
         let names = &s.names;
         mirror = mirror.child(rune::memo(format!("ln-{i}"), version, || {
             let mut line_el;
             if in_code {
-                let spans = if is_f { vec![Span { color: Some(p.mark), ..Span::new(0, ln.len()) }] } else { Vec::new() };
+                let spans = match code_toks {
+                    _ if is_f => vec![Span { color: Some(p.mark), ..Span::new(0, ln.len()) }],
+                    Some(toks) => crate::highlight::spans(p, toks),
+                    None => Vec::new(),
+                };
                 line_el = rich(if ln.is_empty() { " ".to_string() } else { ln.to_string() }, spans).fill(p.code).color(p.ink2);
             } else if in_math {
                 let mut spans = Vec::new();

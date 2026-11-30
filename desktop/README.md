@@ -43,6 +43,14 @@ Sync stays off for a folder that Mark opens only to show a file in it, because t
 - Turns formatted text that you paste into Markdown. A copy from a web page, a document or a mail app keeps its headings, bold, italic, links, lists, quotes, code blocks and tables. A copy with no formatting, such as one from a code editor, pastes as plain text, and so does every paste inside a code block.
 - Makes a link when you paste a web address over selected text: `[text](https://…)`.
 
+### Code blocks
+
+A fenced code block that names its language, such as ```` ```python ````, shows in the colours of that language, in the preview and in source mode. Mark colours Python, shell scripts, PowerShell, Java, JavaScript, TypeScript, C, C++, C#, Go, Rust, Swift, Kotlin, PHP, Ruby, Lua, SQL, Dockerfile, JSON, YAML, TOML, INI, HTML, XML, CSS and diffs. Short names such as `py`, `js`, `rs` and `sh` work too. A block with no language, or with another one, stays in one colour, and so does a block longer than 100,000 bytes.
+
+For Linux commands, use `bash`, `sh`, `zsh`, `linux`, `terminal` or `console`. Mark colours each command and its options, also after `sudo`, `xargs`, `env`, `find -exec` or a variable such as `LANG=C`. In a block that starts with a prompt, such as `$ ` or `user@host:~$ `, only the commands take colours, and the lines that they printed stay plain.
+
+The colours come from a small lexer in [src/highlight.rs](src/highlight.rs), with no grammar files. It reads words and their shape, not the full grammar, so an unusual construct can get the wrong colour.
+
 ### Diagrams
 
 The preview draws a fenced code block marked `mermaid` as a diagram, in the colours of the theme. Source mode shows its text. [merman](https://github.com/Latias94/merman) lays diagrams out in Rust, with no browser, and Mark sends nothing anywhere. A diagram cannot read files of your computer. A diagram with an error shows what is wrong, above its source. So does a diagram longer than 20,000 bytes.
