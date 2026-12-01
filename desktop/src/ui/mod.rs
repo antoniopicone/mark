@@ -68,7 +68,28 @@ pub fn baseline_shift(big: TextStyle, small: TextStyle) -> f32 {
     (baseline(big) - baseline(small)).max(0.0)
 }
 
+/// GNOME's `text-scaling-factor`, which Mark applies to its whole interface on Linux. Read once,
+/// at the first frame; `MARK_ZOOM` overrides it.
+fn ui_zoom() -> f32 {
+    static ZOOM: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+    *ZOOM.get_or_init(|| {
+        if cfg!(test) || !cfg!(target_os = "linux") {
+            return 1.0;
+        }
+        let system = || {
+            let args = ["get", "org.gnome.desktop.interface", "text-scaling-factor"];
+            let out = std::process::Command::new("gsettings").args(args).output().ok()?;
+            String::from_utf8(out.stdout).ok()
+        };
+        let value = std::env::var("MARK_ZOOM").ok().or_else(system);
+        value.and_then(|v| v.trim().parse::<f32>().ok()).filter(|k| (0.5..=3.0).contains(k)).unwrap_or(1.0)
+    })
+}
+
 pub fn view(s: &App, cx: &mut Cx<App>) -> El {
+    let zoom = ui_zoom();
+    cx.zoom(zoom);
+    cx.titlebar_height(42.0 * zoom.max(1.0));
     theme::set_scale(cx.env().scale);
     let p = s.palette(cx.system_dark());
     let dark = p.dark;
