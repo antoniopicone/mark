@@ -480,3 +480,106 @@ mod bounce_tests {
     }
 }
 
+
+#[cfg(test)]
+mod preview_selection_tests {
+    use rune::{Env, Key, KeyEvent, Mods, Runtime};
+
+    use crate::app::App;
+
+    const NOTE: &str = "# Title\n\nSome **bold** and `code` here, see [[Other]].\n\n- one\n- [x] two\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```sh\nls -l\n```\n\n> quoted\n\nlast words";
+
+    /// Runs `check` on a window that shows `NOTE` in the preview.
+    fn with_preview(name: &str, check: impl FnOnce(&mut Runtime<App>)) {
+        let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("mark-select-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        // SAFETY: the ENV lock keeps other tests that read these variables out.
+        unsafe {
+            std::env::set_var("HOME", &dir);
+            std::env::set_var("XDG_CONFIG_HOME", dir.join("cfg"));
+            std::env::set_var("XDG_DATA_HOME", dir.join("data"));
+        }
+        let mut rt = Runtime::new(crate::app::init(), crate::ui::view, (1280.0, 1000.0), Env { system_dark: false, scale: 1.0 });
+        rt.frame(1.0 / 60.0);
+        rt.update(|s, _| {
+            let a = s.active.clone().unwrap();
+            s.edits.insert(a.clone(), rune::TextEdit::new(NOTE));
+            s.vault.as_mut().unwrap().files.insert(a, NOTE.to_string());
+            s.mode = crate::app::Mode::Preview;
+        });
+        frames(&mut rt);
+        check(&mut rt);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn frames(rt: &mut Runtime<App>) {
+        for _ in 0..4 {
+            rt.frame(1.0 / 60.0);
+        }
+    }
+
+    #[test]
+    fn a_drag_across_blocks_selects_and_copies_them() {
+        with_preview("drag", |rt| {
+            let column = rt.presented("preview").expect("the preview").0;
+            let (x, y) = (column[0] + 1.0, column[1] + 8.0);
+            let end = (column[0] + column[2] - 2.0, column[1] + column[3] - 4.0);
+            let clipboard = rune::clipboard::memory();
+            rt.use_clipboard(&clipboard);
+            rt.pointer_move(x, y);
+            rt.pointer_down(x, y);
+            frames(rt);
+            rt.pointer_move(end.0, end.1);
+            frames(rt);
+            rt.pointer_up(end.0, end.1);
+            frames(rt);
+            let cmd = Mods { cmd: true, ctrl: !cfg!(target_os = "macos"), logo: cfg!(target_os = "macos"), ..Mods::default() };
+            rt.key(KeyEvent { key: Key::Command('c'), mods: cmd });
+            frames(rt);
+            let copied = clipboard.text().expect("a copy");
+            assert_eq!(
+                copied.as_str(),
+                "Title\n\nSome bold and code here, see Other.\n\n- one\n- [x] two\n\na\tb\n1\t2\n\nls -l\n\nquoted\n\nlast words"
+            );
+        });
+    }
+
+    #[test]
+    fn a_click_on_a_link_or_a_tag_still_follows_it() {
+        with_preview("links", |rt| {
+            let click = |rt: &mut Runtime<App>, x: f32, y: f32| {
+                rt.pointer_move(x, y);
+                rt.pointer_down(x, y);
+                rt.pointer_up(x, y);
+                frames(rt);
+            };
+            rt.update(|s, _| {
+                let a = s.active.clone().unwrap();
+                let text = "[[Linked note]]\n\n#chip";
+                s.edits.insert(a.clone(), rune::TextEdit::new(text));
+                s.vault.as_mut().unwrap().files.insert(a, text.to_string());
+            });
+            frames(rt);
+            let (x, y) = rt.find("tag-0").expect("a tag");
+            click(rt, x, y);
+            assert_eq!(rt.state.query.text, "#chip");
+            let before = rt.state.active.clone();
+            let column = rt.presented("preview").expect("the preview").0;
+            click(rt, column[0] + 20.0, column[1] + 12.0);
+            assert_ne!(rt.state.active, before, "the link opens its note");
+        });
+    }
+
+    #[test]
+    fn a_click_on_a_checkbox_still_toggles_the_task() {
+        with_preview("task", |rt| {
+            let (x, y) = rt.find("box").expect("a task box");
+            rt.pointer_move(x, y);
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            frames(rt);
+            assert!(rt.state.active_text().contains("- [ ] two"));
+        });
+    }
+}

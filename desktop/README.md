@@ -29,12 +29,21 @@ A note opens in the folder you have open if that folder holds it, then in a fold
 
 Sync stays off for a folder that Mark opens only to show a file in it, because that folder can hold files you do not want to upload, such as `~/Downloads`. To turn sync on for it, select **Sync this folder** in Settings, Sync & backup, or in the command palette. This applies to files from Finder, from the command line and from a drop on the window.
 
+### Graphics on macOS
+
+On macOS, Mark draws with Rune's native Metal backend (the `metal-backend` feature). To draw with wgpu instead, for example to find out if a drawing problem comes from the backend, set `RUNE_GPU_BACKEND`. `RUNE_GPU_LOG=1` prints the backend in use.
+
+```sh
+RUNE_GPU_BACKEND=wgpu RUNE_GPU_LOG=1 cargo run --release
+```
+
 ## What it does
 
 ### Writing
 
 - Edits the `.md` files of a folder. Saves each note half a second after you stop typing, and on quit.
 - Shows source with live Markdown and LaTeX (`$...$`, `$$...$$`) highlighting, or a rendered preview (`Ctrl+E`). The preview keeps each line break as you typed it, in paragraphs, quotes and list items.
+- Selects text in the preview: drag across it, or double-click a word, then press `Ctrl+C` (`⌘C` on macOS). A drag runs from one block into the next. The copy is the text as the preview shows it, with list markers, and with tabs between the cells of a table. To copy the Markdown, use source mode.
 - Draws LaTeX in the preview with Unicode symbols, and with superscripts and subscripts set smaller above or below the line. Between two symbols, `\_` is a subscript too, because Markdown editors and web pages often write `v_L` as `v\_L`. Inside `\text{…}` and `\mathrm{…}` it stays an underscore. Fractions show on one line, as `a/b`, and the limits of sums and integrals sit beside the sign. Mark does not read the `\(…\)` and `\[…\]` delimiters.
 - Has a floating formatting toolbar at the bottom of the note in source mode. It stays in view, and the note scrolls under it. The buttons are bold, italic, strikethrough, heading, link, note link, lists, task, quote, code, LaTeX math, image, pin and lock. `Ctrl+B`, `Ctrl+I`, `Ctrl+K` and `Ctrl+Shift+M` do the same as the corresponding buttons. Turn off Settings, Editor, **Formatting toolbar** to hide it.
 - Hides everything but the text in focus mode. Use `Ctrl+.` or the focus button in the title bar.
