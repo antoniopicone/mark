@@ -70,8 +70,9 @@ fn smoothing() -> rune::FontSmoothing {
 }
 
 fn default_smoothing() -> rune::FontSmoothing {
-    // Each platform's browser text, since the design is drawn in a browser.
-    if cfg!(target_os = "macos") {
+    // Each platform's browser text, since the design is drawn in a browser; Linux takes
+    // CoreText's weight, which reads better than its thinner browser text.
+    if cfg!(any(target_os = "macos", target_os = "linux")) {
         rune::FontSmoothing::On
     } else if cfg!(target_os = "windows") {
         rune::FontSmoothing::DirectWrite
