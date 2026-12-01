@@ -7,7 +7,7 @@ Mark is a plain editor for folders of Markdown files. Each note is a `.md` file 
 You need the Rust toolchain. `rust-toolchain.toml` pins the version that Rune uses, and `rustup` installs it on the first build. On Linux you also need the `libxkbcommon` and `wayland` development packages.
 
 ```sh
-cargo run --release              # opens the last folder, or the welcome screen
+cargo run --release              # opens the last folder, or the setup on the first run
 cargo run --release -- ~/notes   # opens a folder
 cargo run --release -- note.md   # opens a note in its folder
 ```
@@ -46,7 +46,7 @@ RUNE_GPU_BACKEND=wgpu RUNE_GPU_LOG=1 cargo run --release
 - Selects text in the preview: drag across it, or double-click a word, then press `Ctrl+C` (`⌘C` on macOS). A drag runs from one block into the next. The copy is the text as the preview shows it, with list markers, and with tabs between the cells of a table. To copy the Markdown, use source mode.
 - Draws LaTeX in the preview with Unicode symbols, and with superscripts and subscripts set smaller above or below the line. Between two symbols, `\_` is a subscript too, because Markdown editors and web pages often write `v_L` as `v\_L`. Inside `\text{…}` and `\mathrm{…}` it stays an underscore. Fractions show on one line, as `a/b`, and the limits of sums and integrals sit beside the sign. Mark does not read the `\(…\)` and `\[…\]` delimiters.
 - Has a floating formatting toolbar at the bottom of the note in source mode. It stays in view, and the note scrolls under it. The buttons are bold, italic, strikethrough, heading, link, note link, lists, task, quote, code, LaTeX math, image, pin and lock. `Ctrl+B`, `Ctrl+I`, `Ctrl+K` and `Ctrl+Shift+M` do the same as the corresponding buttons. Turn off Settings, Editor, **Formatting toolbar** to hide it.
-- Hides everything but the text in focus mode. Use `Ctrl+.` or the focus button in the title bar.
+- Hides everything but the text in focus mode. Use `Ctrl+.`, the target button in the title bar, or View, Focus in the macOS menu bar. View, Normal leaves it.
 - Locks a note with its own password: use the lock button at the end of the toolbar, or "Lock note with a password…" in the command palette. Mark encrypts the note with AES-256-GCM and a key from the password. The file on disk, search, the link index and sync see only the encrypted text. To read the note, enter the password. Each save encrypts the note again. The note locks again when you close its tab or select the lock button. "Remove password" in the command palette saves it as plain text again. If you forget the password, nobody can open the note. `../SYNC.md` describes the format.
 
 - Turns formatted text that you paste into Markdown. A copy from a web page, a document or a mail app keeps its headings, bold, italic, links, lists, quotes, code blocks and tables. A copy with no formatting, such as one from a code editor, pastes as plain text, and so does every paste inside a code block.
@@ -76,12 +76,14 @@ merman follows Mermaid, but it is another program, so some diagrams can look dif
 
 - Links notes with `[[Note name]]`. `Ctrl`-click a link to follow it. A link to a missing note creates the note.
 - Rewrites links in other notes when you rename a note.
-- Finds tags (`#tag`), searches every note (`Ctrl+Shift+F`), and lists headings and backlinks.
+- Searches every note from the field at the top of the sidebar (`Ctrl+Shift+F`). While the field holds text, the sidebar lists the matches in place of the files.
+- Lists the folder's tags (`#tag`) under the files. Select a tag to show only the notes that have it, and more tags for the notes that have all of them. **show all** clears the filter. A tag in a note does the same.
+- Lists headings and backlinks.
 - Opens any note with the quick switcher (`Ctrl+O`) and runs any command from the palette (`Ctrl+P`).
 
 ### Folders
 
-- Makes folders: use the folder button next to the panel tabs, "New folder" in the command palette, or right-click a folder.
+- Makes folders: use the folder button next to the search field, File, New Folder, "New folder" in the command palette, or right-click a folder.
 - Creates a note inside a folder: use the `+` on the folder's row, right-click the folder, or type `Folder/Name` in the quick switcher. A path creates the folders it names.
 - Moves a note into a folder when you drag it onto the folder. Drop it on the folder name or on empty space to move it to the root. Links that spell out the old folder follow the note.
 - Moves deleted notes to `.trash` inside the folder.
@@ -106,7 +108,7 @@ On macOS, a trackpad scroll bounces at the top and bottom, and at the sides of w
 - On Wayland, a touchpad swipe scrolls a note as far as Chromium scrolls a web page. Rune's winit applies the touchpad value 1:1, so `vendor/winit` scales it by 5.3.
 - On macOS the shortcuts use `⌘` in place of `Ctrl`.
 
-On first launch Mark writes a sample folder, Field Notes, to `~/Documents/Field Notes`. If that folder already exists, the sample goes to Mark's data folder instead. Settings and open tabs live in `state.json` in Mark's config folder, `~/.config/mark/` on Linux, never in a notes folder.
+On first launch Mark asks where to keep the notes: a new folder in Documents, iCloud Drive or anywhere else, or a folder you have. Then it asks where the backup goes, or no backup. The setup also offers the sample folder, Field Notes, which goes to `~/Documents/Field Notes`, or to Mark's data folder when that folder exists. Settings and open tabs live in `state.json` in Mark's config folder, `~/.config/mark/` on Linux, never in a notes folder.
 
 ### Updates
 
@@ -135,13 +137,22 @@ Access is read-only by default. Each tool has its own switch, and hidden folders
 
 ## Sync
 
-Settings, Sync & backup connects a notes folder to a bucket. **Test connection** reads the remote folder and reports what it holds. After it passes, Mark syncs when the folder opens, after you save, every 5 minutes, or only when you select **Sync now**, as you choose. The status bar shows the last sync. Select it to open the sync settings.
+Settings, Sync & backup connects a notes folder to a backup place: iCloud Drive, Google Drive, OneDrive, Dropbox, Nextcloud, a Samba share or an SFTP server, the places that Cloud Backup in [try-ubuntu](https://github.com/antoniopicone/try-ubuntu) offers. **No backup** turns it off. The first-run setup asks the same question. **Test connection** reads the backup folder and reports what it holds. After it passes, Mark syncs when the folder opens, after you save, every 5 minutes, or only when you select **Sync now**, as you choose. The status bar shows the last sync. Select it to open the sync settings.
 
-- Each notes folder has its own **Remote folder**. Without a value, it is `mark/<folder name>/`.
+- iCloud Drive, OneDrive and Dropbox go through the folder that each cloud's app keeps in step with the cloud. Mark finds it where each app puts it on macOS, Windows and Linux (`~/iCloud`, `~/OneDrive` and so on, where try-ubuntu mounts the clouds). **Choose…** picks another folder.
+- Google Drive signs in through the browser (**Sign in with Google**) and Mark talks to the Drive API. It asks for access to the files it makes only (`drive.file`), and a deleted note goes to Drive's trash. Google signs in only registered apps: a build made with `MARK_GOOGLE_CLIENT_ID` and `MARK_GOOGLE_CLIENT_SECRET` set carries its own OAuth client, and a build without them asks for one in the settings. To make one, turn on the Google Drive API in console.cloud.google.com and create an OAuth client of the Desktop app type.
+- Nextcloud signs in through the browser with Login Flow v2 and gets an app password. Mark then talks WebDAV to the server, over `https://`, or `http://` on the local network (a NAS, a private address). Mark follows the redirects of the address you type, and uses the account's id for its files, which works when you sign in with an email address.
+- A Samba share is a folder once the system mounted it. **Connect** asks Finder (macOS) or GIO (Linux) to mount it. On Windows the share's `\\server\share` path is the folder.
+- SFTP runs the system's `sftp` command in batch mode, so it signs in with an SSH key only. A server seen for the first time is remembered in `known_hosts` in Mark's config folder, and a server whose key changed is refused.
+- Each notes folder has its own **Backup folder**. Without a value, it is `Mark/<folder name>/`. It cannot be inside the notes folder.
 - Notes, images up to 50 MB and folders sync. A file that you delete on one device moves to `.trash` on the others.
-- A request that the service does not answer in time is tried again up to 4 times. Transfers run 8 at a time.
+- A Nextcloud request that the server does not answer in time is tried again up to 4 times. Transfers run 8 at a time.
 
-Mark keeps a record of the last sync for each folder and bucket in `sync/` in its config folder. The record lets Mark tell an edit from a delete. See [`../SYNC.md`](../SYNC.md) for the format.
+Mark keeps a record of the last sync for each folder and place in `sync/` in its config folder. The record lets Mark tell an edit from a delete. See [`../SYNC.md`](../SYNC.md) for the format.
+
+### Menus
+
+On macOS, the menu bar has Settings (`⌘,`) in the Mark menu, a File menu with New Note (`⌘N`), New Folder, Open Folder… and Change Folder…, and a View menu with Normal and Focus (`⌘.`). The menus follow the language in Settings, Appearance, the standard items too. Linux and Windows have no menu bar: the same commands are in the command palette (`Ctrl+P`).
 
 ## Not in this version
 
@@ -159,12 +170,12 @@ cargo run -- --script events.json --snap shot.png --at mark:end   # play input e
 ```
 
 - A headless run opens the folder in `MARK_FOLDER`. Set `HOME`, `XDG_CONFIG_HOME` and `XDG_DATA_HOME` to an empty folder, so the run does not touch your own settings.
-- The sync tests run two devices against an S3 test server in the test process. Three more tests check a real store, and they only run when you ask for them. Each one reads the settings file in `MARK_LIVE_STATE`, and none of them prints a key:
+- The sync tests run two devices in memory, in a folder, and against a WebDAV and a Google Drive test server in the test process. `live_nextcloud_login` and `live_nextcloud_login_in_the_app` sign in to a real Nextcloud, approving the sign-in as the browser would, then sync: `MARK_NC_URL=localhost:8080 MARK_NC_USER=admin MARK_NC_PASS=… cargo test live_nextcloud -- --ignored`. `docker run -p 8080:80 -e SQLITE_DATABASE=nc -e NEXTCLOUD_ADMIN_USER=admin -e NEXTCLOUD_ADMIN_PASSWORD=… nextcloud` makes one. Three more tests check a real store, and they only run when you ask for them. Each one reads the settings file in `MARK_LIVE_STATE`, and none of them prints a key:
 
   ```sh
   MARK_LIVE_STATE=~/.config/mark/state.json cargo test live_ -- --ignored --nocapture
   ```
 
-  `live_store_check` also writes and deletes one small object, `.mark/probe.txt`.
+  `live_store_check` also writes and deletes one small file, `.mark/probe.txt`.
 - `MARK_SMOOTHING` picks another text rasterizer, for comparing renders. `ref/` holds renders of the design in Chromium, used as the reference for pixel comparisons.
 - `vendor/winit` is Rune's winit with Wayland file drops and the touchpad scroll scale added. `Cargo.toml` points the `winit` patch at it.

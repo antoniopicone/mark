@@ -1,13 +1,13 @@
-//! The left sidebar: the folder menu, files, search and tags.
+//! The left sidebar: the search field, the files, and the tags that filter them.
 
 use std::collections::BTreeMap;
 
 use rune::{Color, El, ScrollSpec, Span, col, el, icon, rich, row, text, text_input};
 
 use super::V;
-use super::widgets::{CHEVRON_DOWN, CHEVRON_RIGHT, CLOSE, FOLDER, FOLDER_OPEN, FOLDER_PLUS, PIN, PLUS, SEARCH, label};
+use super::widgets::{CHEVRON_RIGHT, CLOSE, FOLDER, FOLDER_OPEN, FOLDER_PLUS, PIN, PLUS, SEARCH, label};
 use crate::folders::{MenuOn, row_key};
-use crate::app::{App, Panel, Sel};
+use crate::app::{App, Sel};
 use crate::keys::k;
 use crate::md;
 use crate::theme::{self, mono, sans};
@@ -15,140 +15,35 @@ use crate::theme::{self, mono, sans};
 pub fn sidebar(v: V) -> El {
     let p = v.p;
     let s = v.s;
-    let vault = s.vault.as_ref();
-    let name = vault.map_or(String::new(), |v| v.name.clone());
-
-    let head = row().key("vault-head").pt(4.0).px(8.0).pb(6.0).w_full().child(
-        row()
-            .key("vault-button")
-            .w_full()
-            .h(32.0)
-            .px(10.0)
-            .gap(6.0)
-            .center_y()
-            .radius(7.0)
-            .hover(p.hover)
-            .role("button")
-            .label(name.clone())
-            .on_press(|s: &mut App| s.vault_menu = !s.vault_menu)
-            .child(text(name).font(sans(14.0, 600.0)).color(p.ink).truncate().grow(1.0).shrink().min_w(0.0))
-            .child(icon(&CHEVRON_DOWN, 10.0).color(p.mute)),
-    );
-
     let l = v.lang();
-    let mut tabs = row().key("panel-tabs").gap(2.0).pl(12.0).pr(12.0).pb(10.0).center_y();
-    for (id, key, lbl) in [
-        (Panel::Files, "files", l.t("ui.files")),
-        (Panel::Search, "search", l.t("ui.search")),
-        (Panel::Tags, "tags", l.t("ui.tags")),
-    ] {
-        let on = s.left_panel == id;
-        tabs = tabs.child(
-            row()
-                .key(format!("panel-{key}"))
-                .h(24.0)
-                .px(8.0)
-                .center()
-                .radius(6.0)
-                .fill(if on { p.act } else { Color::TRANSPARENT })
-                .hover_group()
-                .role("tab")
-                .on_press_tx(move |s: &mut App, tx| {
-                    s.left_panel = id;
-                    if id == Panel::Search {
-                        tx.focus("search", false);
-                    }
-                })
-                .child(label(lbl, mono(11.5, 400.0), if on { p.ink } else { p.mute }).group_color(p.ink)),
-        );
-    }
-
-    if s.left_panel == Panel::Files {
-        let nf_lbl = l.t("ui.new_folder");
-        tabs = tabs.child(el().grow(1.0)).child(
+    let searching = !s.query.text.trim().is_empty();
+    let nf_lbl = l.t("ui.new_folder");
+    let top = row()
+        .key("side-top")
+        .w_full()
+        .pt(4.0)
+        .px(12.0)
+        .pb(10.0)
+        .gap(6.0)
+        .center_y()
+        .child(search_box(v).grow(1.0).min_w(0.0))
+        .child(
             row()
                 .key("new-folder-button")
-                .size(24.0, 24.0)
+                .size(28.0, 28.0)
                 .center()
                 .radius(6.0)
                 .hover(p.hover)
                 .hover_group()
+                .role("button")
                 .label(nf_lbl)
                 .help(nf_lbl)
                 .on_press_tx(|s: &mut App, tx| s.start_new_folder("", tx))
                 .child(icon(&FOLDER_PLUS, 15.0).color(p.mute).group_color(p.ink)),
         );
-    }
-    let body = match s.left_panel {
-        Panel::Files => files_panel(v),
-        Panel::Search => search_panel(v),
-        Panel::Tags => tags_panel(v),
-    };
+    let body = if searching { search_results(v) } else { col().key("browse").w_full().child(files_panel(v)).child(tags_section(v)) };
     let list = col().key("side-scroll").grow(1.0).min_h(0.0).w_full().scroll(ScrollSpec { stick_bottom: false }).child(col().key("side-list").w_full().pb(12.0).child(body));
-
-    let foot_btn = |key: &str, t: &str, kbd: String, run: fn(&mut App, &mut rune::Tx)| {
-        row()
-            .key(key)
-            .h(30.0)
-            .px(10.0)
-            .center_y()
-            .justify_between()
-            .radius(6.0)
-            .hover(p.hover)
-            .role("button")
-            .on_press_tx(move |s: &mut App, tx| run(s, tx))
-            .child(label(t, sans(13.0, 400.0), p.ink2))
-            .child(label(kbd, mono(11.0, 400.0), p.mute))
-    };
-    let foot = col()
-        .key("side-foot")
-        .gap(1.0)
-        .pt(6.0)
-        .px(8.0)
-        .pb(10.0)
-        .child(foot_btn("foot-new", l.t("ui.new_note"), k(&["Mod", "N"]), |s, tx| s.new_note(None, tx)))
-        .child(foot_btn("foot-settings", l.t("ui.settings"), k(&["Mod", ","]), |s, _| s.open_settings()));
-
-    let mut side = col().key("sidebar").w(248.0).h_full().min_h(0.0).child(head).child(tabs).child(list).child(foot);
-    if s.vault_menu {
-        side = side.child(vault_menu(v));
-    }
-    side
-}
-
-fn vault_menu(v: V) -> El {
-    let p = v.p;
-    let l = v.lang();
-    let path = v.s.vault.as_ref().map_or(String::new(), |x| crate::store::tilde(&x.path));
-    let item = |key: &str, t: &str, run: fn(&mut App, &mut rune::Tx)| {
-        row()
-            .key(key)
-            .w_full()
-            .h(30.0)
-            .px(10.0)
-            .center_y()
-            .radius(6.0)
-            .hover(p.hover)
-            .role("menuitem")
-            .on_press_tx(move |s: &mut App, tx| run(s, tx))
-            .child(label(t, sans(13.0, 400.0), p.ink))
-    };
-    let [a, b] = theme::menu_shadows();
-    let panel = col()
-        .key("vault-menu")
-        .absolute(10.0, 40.0)
-        .w(228.0)
-        .padding(5.0)
-        .radius(9.0)
-        .fill(p.bg)
-        .box_shadow(a)
-        .box_shadow(b)
-        .role("menu")
-        .modal(true, |s: &mut App| s.vault_menu = false)
-        .child(text(path).font(mono(11.0, 400.0).lh(11.0 * 1.45)).color(p.mute).wrap().wrap_anywhere().pt(7.0).px(10.0).pb(8.0))
-        .child(item("menu-switch", l.t("ui.switch_folder"), |s, tx| s.go_welcome(tx)))
-        .child(item("menu-settings", l.t("ui.settings"), |s, _| s.open_settings()));
-    el().key("vault-menu-layer").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).paint_order(31).child(panel)
+    col().key("sidebar").w(248.0).h_full().min_h(0.0).child(top).child(list)
 }
 
 struct Node {
@@ -183,8 +78,15 @@ fn files_panel(v: V) -> El {
     for f in &vault.folders {
         root.add(f);
     }
-    let pinned = s.pinned_notes();
-    for f in vault.files.keys().filter(|f| !pinned.contains(f)) {
+    let filtering = !s.tag_filter.is_empty();
+    let tagged = filtering.then(|| s.memo.tagged(&vault.files, &s.tag_filter, s.files_gen));
+    let shown = |f: &String| tagged.as_ref().is_none_or(|t| t.contains(f));
+    if filtering {
+        root = Node::new(String::new());
+    }
+    let mut pinned = s.pinned_notes();
+    pinned.retain(|f| shown(f));
+    for f in vault.files.keys().filter(|f| !pinned.contains(f) && shown(f)) {
         let d = md::dir(f);
         let n = if d.is_empty() { &mut root } else { root.add(d) };
         n.files.push(f.clone());
@@ -205,6 +107,8 @@ fn files_panel(v: V) -> El {
     }
     if vault.files.is_empty() && s.new_folder.is_none() {
         c = c.child(label(v.lang().t("ui.no_notes_yet"), sans(13.0, 400.0), p.mute).py(6.0).px(22.0));
+    } else if filtering && rows.is_empty() {
+        c = c.child(label(v.lang().t("sidebar.no_notes_with_these_tags"), sans(13.0, 400.0), p.mute).py(6.0).px(22.0).wrap());
     }
     c.children(rows)
 }
@@ -220,7 +124,7 @@ fn walk(v: V, n: &Node, depth: usize, rows: &mut Vec<El>) {
     names.sort_by(|a, b| natural(a, b));
     for name in names {
         let f = &n.folders[name];
-        let open = s.expanded.contains(&f.path);
+        let open = !s.tag_filter.is_empty() || s.expanded.contains(&f.path);
         let path = f.path.clone();
         let menu_path = f.path.clone();
         let add_path = f.path.clone();
@@ -532,16 +436,17 @@ pub fn drag_ghost(v: V) -> El {
     r
 }
 
-fn search_panel(v: V) -> El {
+/// The search field at the top of the sidebar. While it holds text, the sidebar lists the
+/// matches in place of the files.
+fn search_box(v: V) -> El {
     let p = v.p;
     let s = v.s;
     let l = v.lang();
-    let q = s.query.text.trim().to_string();
     let mut box_ = row()
         .key("search-box")
-        .h(34.0)
+        .h(30.0)
         .pl(10.0)
-        .pr(8.0)
+        .pr(6.0)
         .gap(8.0)
         .center_y()
         .border(1.0, p.line)
@@ -558,9 +463,18 @@ fn search_panel(v: V) -> El {
                 .grow(1.0)
                 .min_w(0.0)
                 .color(p.ink)
-                .placeholder(l.t("ui.search_notes"), theme::hex("#9a9184"))
+                .placeholder(format!("{} ({})", l.t("ui.search"), k(&["Mod", "Shift", "F"])), theme::hex("#9a9184"))
                 .caret(p.ink, p.sel)
-                .on_edit(|s: &mut App| &mut s.query),
+                .label(l.t("ui.search_notes"))
+                .on_edit(|s: &mut App| &mut s.query)
+                .on_input_key(|s: &mut App, ev: &rune::KeyEvent, tx| {
+                    if ev.key == rune::Key::Escape && !s.query.text.is_empty() {
+                        s.query = rune::TextEdit::new("");
+                        tx.focus("search", false);
+                        return true;
+                    }
+                    false
+                }),
         );
     if !s.query.text.is_empty() {
         let clr = l.t("ui.clear");
@@ -580,6 +494,14 @@ fn search_panel(v: V) -> El {
                 .child(icon(&CLOSE, 8.0).color(p.mute)),
         );
     }
+    box_
+}
+
+fn search_results(v: V) -> El {
+    let p = v.p;
+    let s = v.s;
+    let l = v.lang();
+    let q = s.query.text.trim().to_string();
     let results = if q.is_empty() { Default::default() } else { s.memo.search(s.files(), &q, s.files_gen) };
     let total: usize = results.iter().map(|r| r.hits.len()).sum();
     let summary = if q.is_empty() {
@@ -589,10 +511,7 @@ fn search_panel(v: V) -> El {
     } else {
         l.search_matches(total, results.len())
     };
-    let mut c = col()
-        .key("search-panel")
-        .w_full()
-        .child(col().key("search-top").px(12.0).child(box_).child(text(summary).font(mono(11.0, 400.0)).color(p.mute).pt(10.0).px(2.0).pb(4.0)));
+    let mut c = col().key("search-panel").w_full().child(text(summary).font(mono(11.0, 400.0)).color(p.mute).px(14.0).pb(4.0));
     let ql = q.len();
     for (ri, r) in results.iter().enumerate() {
         let lines: Vec<&str> = s.files().get(&r.path).map(|t| t.split('\n').collect()).unwrap_or_default();
@@ -659,30 +578,67 @@ fn floor_char(s: &str, mut i: usize) -> usize {
     i
 }
 
-fn tags_panel(v: V) -> El {
+/// The tags of the folder, under the files. A tag picked shows only the notes that have it;
+/// with more than one picked, the notes that have them all.
+fn tags_section(v: V) -> El {
     let p = v.p;
-    let tags = v.s.memo.tags(v.s.files(), v.s.files_gen);
-    let mut c = col().key("tags").w_full();
-    if tags.is_empty() {
-        return c.child(label(v.lang().t("ui.no_tags_yet_write_something_in_a_note"), sans(13.0, 400.0), p.mute).py(6.0).px(22.0).wrap());
-    }
-    for (tag, n) in tags.iter() {
-        let t = tag.clone();
-        c = c.child(
+    let s = v.s;
+    let l = v.lang();
+    let tags = s.memo.tags(s.files(), s.files_gen);
+    let mut head = row()
+        .key("tags-head")
+        .w_full()
+        .h(24.0)
+        .px(18.0)
+        .mt(18.0)
+        .mb(4.0)
+        .center_y()
+        .justify_between()
+        .child(label(l.t("ui.tags"), mono(11.0, 400.0), p.mute));
+    if !s.tag_filter.is_empty() {
+        let clr = l.t("sidebar.show_all_notes");
+        head = head.child(
             row()
-                .key(format!("tag-{tag}"))
-                .h(28.0)
-                .mx(8.0)
-                .px(10.0)
-                .center_y()
-                .justify_between()
-                .radius(6.0)
+                .key("tags-clear")
+                .h(22.0)
+                .px(6.0)
+                .center()
+                .radius(5.0)
                 .hover(p.hover)
+                .hover_group()
                 .role("button")
-                .on_press(move |s: &mut App| s.search_tag(&t))
-                .child(label(format!("#{tag}"), mono(12.5, 400.0), p.acc))
-                .child(label(n.to_string(), mono(11.0, 400.0), p.mute)),
+                .label(clr)
+                .on_press(|s: &mut App| s.tag_filter.clear())
+                .child(label(clr, mono(11.0, 400.0), p.acc)),
         );
     }
-    c
+    let c = col().key("tags").w_full().child(head);
+    if tags.is_empty() {
+        return c.child(label(l.t("ui.no_tags_yet_write_something_in_a_note"), sans(12.5, 400.0), p.mute).px(18.0).wrap());
+    }
+    let mut chips = row().key("tag-chips").w_full().px(14.0).gap(4.0).flex_wrap();
+    for (tag, n) in tags.iter() {
+        let on = s.tag_filter.contains(tag);
+        let t = tag.clone();
+        chips = chips.child(
+            row()
+                .key(format!("tag-{tag}"))
+                .h(24.0)
+                .px(8.0)
+                .gap(6.0)
+                .center_y()
+                .radius(6.0)
+                .fill(if on { p.soft } else { Color::TRANSPARENT })
+                .border(1.0, if on { p.acc.alpha(0.45) } else { Color::TRANSPARENT })
+                .border_layout()
+                .hover(if on { p.soft } else { p.hover })
+                .role("checkbox")
+                .checked(on)
+                .label(format!("#{tag}"))
+                .on_press(move |s: &mut App| s.toggle_tag_filter(&t))
+                .child(label(format!("#{tag}"), mono(12.0, 400.0), p.acc))
+                .child(label(n.to_string(), mono(10.5, 400.0), p.mute)),
+        );
+    }
+    c.child(chips)
 }

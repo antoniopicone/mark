@@ -83,6 +83,7 @@ pub struct Memo {
     doc: Mutex<Option<Arc<Doc>>>,
     backlinks: ByKey<(String, u64), Vec<(String, usize)>>,
     tags: ByKey<u64, Vec<(String, usize)>>,
+    tagged: ByKey<(Vec<String>, u64), std::collections::BTreeSet<String>>,
     search: ByKey<(String, u64), Vec<SearchResult>>,
     /// The margins of the preview's kept blocks, by the version of each block.
     margins: Mutex<HashMap<u64, (f32, f32)>>,
@@ -125,6 +126,17 @@ impl Memo {
     /// Every tag in the folder. `files_gen` changes with any note.
     pub fn tags(&self, files: &std::collections::BTreeMap<String, String>, files_gen: u64) -> Arc<Vec<(String, usize)>> {
         self.tags.get(files_gen, || md::tags(files))
+    }
+
+    /// The notes that have every tag of `tags`. `files_gen` changes with any note.
+    pub fn tagged(&self, files: &std::collections::BTreeMap<String, String>, tags: &std::collections::BTreeSet<String>, files_gen: u64) -> Arc<std::collections::BTreeSet<String>> {
+        let key: Vec<String> = tags.iter().cloned().collect();
+        self.tagged.get((key, files_gen), || {
+            files.iter().filter(|(_, t)| {
+                let have = md::note_tags(t);
+                tags.iter().all(|w| have.contains(w))
+            }).map(|(p, _)| p.clone()).collect()
+        })
     }
 
     /// The search results for `q`. `files_gen` changes with any note.

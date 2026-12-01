@@ -134,6 +134,9 @@ pub fn status(v: V) -> El {
         }
     }
     r = r.child(el().grow(1.0)).child(label(word_label, style, p.mute)).child(label(read, style, p.mute));
+    if let Some((ago, when)) = s.active_edited() {
+        r = r.child(label(l.edited_ago(ago, when), style, p.mute).key("edited"));
+    }
     if let Some((lbl, busy, failed)) = s.sync_label() {
         let dot = if failed { p.err } else if busy { p.acc } else { p.mark };
         let mut sync = row()

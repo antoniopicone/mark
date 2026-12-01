@@ -8,6 +8,7 @@ mod preview;
 mod settings;
 mod settings_mcp;
 pub mod settings_sync;
+mod setup;
 mod sidebar;
 mod titlebar;
 mod welcome;
@@ -80,7 +81,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     cx.caption_color(p.ink2);
 
     let focus = v.focus();
-    let win_bg = if v.is_vault() && !focus { p.side } else { p.bg };
+    let win_bg = if v.is_vault() && !focus && s.setup.is_none() { p.side } else { p.bg };
     // Notes and folders dropped anywhere on the window open. Images go to the sheet.
     let mut root = col()
         .key("root")
@@ -90,6 +91,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         .on_drop_files(|s: &mut App, files, tx| s.open_paths(files, tx))
         .accepts_files(crate::open::accepts);
     root = match s.screen {
+        _ if s.setup.is_some() => root.child(setup::setup(v)),
         Screen::Welcome => root.child(welcome::welcome(v)),
         Screen::Vault => root.child(titlebar::titlebar(v)).child(editor::body(v)),
     };

@@ -134,7 +134,7 @@ impl App {
             self.expanded.insert(parent.to_string());
         }
         self.persist.left_open = true;
-        self.left_panel = crate::app::Panel::Files;
+        self.query = TextEdit::new("");
         self.new_folder = Some(NewFolder { parent: parent.to_string(), edit });
         self.tree_menu = None;
         tx.focus("new-folder", false);
@@ -282,7 +282,6 @@ impl App {
 
     pub fn open_tree_menu(&mut self, on: MenuOn, x: f32, y: f32) {
         self.tree_menu = Some(TreeMenu { x, y, on, confirm: false });
-        self.vault_menu = false;
     }
 
     /// The notes inside `folder`, its subfolders included.

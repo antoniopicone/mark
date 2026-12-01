@@ -53,6 +53,13 @@ pub struct SyncState {
     /// that fails does not start again at once.
     last_try: Option<f64>,
     last_tick: f64,
+    /// Nextcloud's sign-in in the browser: asking the server for it, then waiting for the
+    /// person to approve it.
+    nc_start: Option<Job<super::clouds::Flow>>,
+    nc_wait: Option<Job<super::clouds::Login>>,
+    nc_stop: Arc<std::sync::atomic::AtomicBool>,
+    /// Google's sign-in: waiting for the browser to come back to Mark.
+    g_wait: Option<Job<super::google::Login>>,
 }
 
 impl SyncState {
@@ -61,6 +68,10 @@ impl SyncState {
     }
     pub fn testing(&self) -> bool {
         self.test.is_some()
+    }
+    /// Nextcloud's sign-in is under way.
+    pub fn signing_in(&self) -> bool {
+        self.nc_start.is_some() || self.nc_wait.is_some() || self.g_wait.is_some()
     }
 }
 
@@ -83,9 +94,154 @@ impl App {
 
     /// The remote folder of the open notes folder, as the settings show it.
     pub fn remote_folder(&self) -> String {
-        let Some(v) = &self.vault else { return "mark/notes/".into() };
+        let Some(v) = &self.vault else { return "Mark/Notes/".into() };
         let key = v.path.to_string_lossy().into_owned();
-        self.settings().sync.folders.get(&key).filter(|p| !p.trim().is_empty()).cloned().unwrap_or_else(|| format!("mark/{}/", v.name))
+        self.settings().sync.folders.get(&key).filter(|p| !p.trim().is_empty()).cloned().unwrap_or_else(|| format!("Mark/{}/", v.name))
+    }
+
+    /// Why the backup cannot go where the settings say, before it is tried: a backup folder
+    /// inside the notes folder, or around it.
+    fn backup_overlap(&self, r: &Remote) -> Option<String> {
+        let root = self.vault.as_ref()?.path.clone();
+        let msg = super::overlap(r, &root)?;
+        Some(match self.lang() {
+            crate::i18n::Lang::En => msg,
+            crate::i18n::Lang::It => "La cartella del backup è dentro la cartella delle note, o la contiene. Scegli un altro posto.".into(),
+        })
+    }
+
+    /// Starts Nextcloud's sign-in: the browser opens on the server's page, and Mark waits for
+    /// the person to approve it there.
+    pub fn nextcloud_sign_in(&mut self) {
+        let server = self.settings().sync.cfg.get("nextcloud").and_then(|c| c.get("server")).cloned().unwrap_or_default();
+        // The address as typed: without a scheme, a server on the local network may answer
+        // over http:// only.
+        if let Err(msg) = super::clouds::nextcloud_server(&server) {
+            self.sync_status = SyncStatus::Error { msg, missing: vec!["server".into()] };
+            return;
+        }
+        self.sync.nc_stop = Arc::default();
+        self.sync.nc_wait = None;
+        self.sync_status = SyncStatus::Testing { msg: self.lang().t("backup.opening_nextcloud").into() };
+        self.sync.nc_start = Some(Job::spawn(self.waker.clone(), move || super::clouds::nextcloud_start(&server)));
+    }
+
+    pub fn cancel_sign_in(&mut self) {
+        self.sync.nc_stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.sync.nc_start = None;
+        self.sync.nc_wait = None;
+        self.sync.g_wait = None;
+        self.sync_status = SyncStatus::Idle;
+    }
+
+    /// Forgets Nextcloud's app password. It stays valid on the server until removed there,
+    /// in Settings, Security.
+    pub fn nextcloud_sign_out(&mut self) {
+        if let Some(c) = self.settings_mut().sync.cfg.get_mut("nextcloud") {
+            c.remove("user");
+            c.remove("userId");
+            c.remove("appPassword");
+        }
+        self.sync_changed();
+        self.sync_status = SyncStatus::Idle;
+    }
+
+    /// Starts Google's sign-in: the browser opens on Google's page, and comes back to a
+    /// one-time address of Mark's once the person allowed it.
+    pub fn google_sign_in(&mut self, tx: &mut Tx) {
+        let cfg = self.settings().sync.cfg.get("gdrive").cloned().unwrap_or_default();
+        let v = |k: &str| cfg.get(k).cloned().unwrap_or_default();
+        let client = match super::google::Client::new(&v("clientId"), &v("clientSecret")) {
+            Ok(c) => c,
+            Err(msg) => {
+                self.sync_status = SyncStatus::Error { msg, missing: vec!["clientId".into()] };
+                return;
+            }
+        };
+        let flow = match super::google::start(client) {
+            Ok(f) => f,
+            Err(msg) => {
+                self.sync_status = SyncStatus::Error { msg, missing: Vec::new() };
+                return;
+            }
+        };
+        if let Err(e) = tx.open_url(&flow.url) {
+            self.sync_status = SyncStatus::Error { msg: format!("{e}"), missing: Vec::new() };
+            return;
+        }
+        let l = self.lang();
+        let page = super::google::Page { done: l.t("backup.google_done").into(), failed: l.t("backup.google_failed").into() };
+        self.sync.nc_stop = Arc::default();
+        let stop = self.sync.nc_stop.clone();
+        self.sync_status = SyncStatus::Testing { msg: l.t("backup.approve_in_the_browser").into() };
+        self.sync.g_wait = Some(Job::spawn(self.waker.clone(), move || super::google::wait(flow, page, &stop)));
+    }
+
+    /// Forgets Google's sign-in. Mark stays in the account's list of apps until removed at
+    /// myaccount.google.com, Security.
+    pub fn google_sign_out(&mut self) {
+        if let Some(c) = self.settings_mut().sync.cfg.get_mut("gdrive") {
+            c.remove("refreshToken");
+            c.remove("account");
+        }
+        self.sync_changed();
+        self.sync_status = SyncStatus::Idle;
+    }
+
+    fn poll_nextcloud(&mut self, tx: &mut Tx) -> bool {
+        let mut changed = false;
+        if let Some(res) = self.sync.g_wait.as_ref().and_then(|j| j.take()) {
+            self.sync.g_wait = None;
+            changed = true;
+            match res {
+                Ok(login) => {
+                    let c = self.settings_mut().sync.cfg.entry("gdrive".into()).or_default();
+                    c.insert("refreshToken".into(), login.refresh_token);
+                    c.insert("account".into(), login.account);
+                    self.sync_changed();
+                    self.persist_later();
+                    self.start_test();
+                }
+                Err(msg) => self.sync_status = SyncStatus::Error { msg, missing: Vec::new() },
+            }
+        }
+        if let Some(res) = self.sync.nc_start.as_ref().and_then(|j| j.take()) {
+            self.sync.nc_start = None;
+            changed = true;
+            match res {
+                Ok(flow) => {
+                    if let Err(e) = tx.open_url(&flow.login) {
+                        self.sync_status = SyncStatus::Error { msg: format!("{e}"), missing: Vec::new() };
+                    } else {
+                        self.sync_status = SyncStatus::Testing { msg: self.lang().t("backup.approve_in_the_browser").into() };
+                        let stop = self.sync.nc_stop.clone();
+                        self.sync.nc_wait = Some(Job::spawn(self.waker.clone(), move || super::clouds::nextcloud_poll(&flow, &stop)));
+                    }
+                }
+                Err(msg) => self.sync_status = SyncStatus::Error { msg, missing: vec!["server".into()] },
+            }
+        }
+        if let Some(res) = self.sync.nc_wait.as_ref().and_then(|j| j.take()) {
+            self.sync.nc_wait = None;
+            changed = true;
+            match res {
+                Ok(login) => {
+                    let c = self.settings_mut().sync.cfg.entry("nextcloud".into()).or_default();
+                    c.insert("server".into(), login.server);
+                    c.insert("user".into(), login.user);
+                    c.insert("userId".into(), login.user_id);
+                    c.insert("appPassword".into(), login.app_password);
+                    // The field shows the address Mark found, not the one typed.
+                    self.fields.remove("sync:nextcloud:server");
+                    self.sync_changed();
+                    self.persist_later();
+                    // The sign-in is the connection's test too.
+                    self.start_test();
+                }
+                Err(msg) => self.sync_status = SyncStatus::Error { msg, missing: Vec::new() },
+            }
+        }
+        changed
     }
 
     /// Sync is set up, its test passed, and the open folder may sync.
@@ -158,6 +314,10 @@ impl App {
             return;
         }
         let (Some(r), Some(root)) = (self.remote(), self.vault.as_ref().map(|v| v.path.clone())) else { return };
+        if let Some(msg) = self.backup_overlap(&r) {
+            self.sync.error = Some(msg);
+            return;
+        }
         // Saved notes go to disk first, and the sync starts once the writer has caught up.
         self.flush_notes_quiet();
         let done = self.writer.barrier();
@@ -182,6 +342,11 @@ impl App {
 
     pub fn start_test(&mut self) {
         let Some(r) = self.remote() else { return };
+        if let Some(msg) = self.backup_overlap(&r) {
+            self.persist.settings.sync.connected = false;
+            self.sync_status = SyncStatus::Error { msg, missing: Vec::new() };
+            return;
+        }
         let notes = self.files().len();
         let before = self.settings().sync.last_sync.is_some();
         self.sync_status = SyncStatus::Testing { msg: self.lang().t("ui.connecting").into() };
@@ -190,7 +355,7 @@ impl App {
 
     /// Picks up finished jobs and starts due syncs. True when something on screen changed.
     pub fn poll_sync(&mut self, t: f64, tx: &mut Tx) -> bool {
-        let mut changed = false;
+        let mut changed = self.poll_nextcloud(tx);
         if let Some(res) = self.sync.test.as_ref().and_then(|j| j.take()) {
             self.sync.test = None;
             changed = true;
@@ -200,6 +365,9 @@ impl App {
                     self.sync_status = SyncStatus::Ok { msg };
                     self.persist_later();
                     self.sync_auto(0.2);
+                    if self.setup == Some(crate::app::Setup::Backup) {
+                        self.finish_setup(tx);
+                    }
                 }
                 Err(msg) => {
                     self.persist.settings.sync.connected = false;

@@ -133,26 +133,33 @@ impl Lang {
     }
 
     /// Translates provider names in Sync settings.
-    pub fn provider_name(self, id: &str, default: &'static str) -> &'static str {
-        match (self, id) {
-            (Lang::It, "none") => "Solo locale",
-            (Lang::It, "custom") => "Altro",
-            _ => default,
-        }
-    }
-
-    pub fn provider_full(self, id: &str, default: &'static str) -> &'static str {
-        match (self, id) {
-            (Lang::It, "custom") => "Server compatibile S3",
-            _ => default,
-        }
-    }
-
-    pub fn provider_kind(self, id: &str, default: &'static str) -> &'static str {
-        match (self, id) {
-            (Lang::It, "none") => "nessuna sincronizzazione",
-            (Lang::It, "r2" | "b2" | "wasabi" | "scaleway" | "ovh") => "compatibile S3",
-            _ => default,
+    /// When a note last changed, for the status bar: `"edited 10 min ago"`, `"modificato ieri"`.
+    /// `secs` is how long ago; `when` the time itself, in seconds since 1970, for a date.
+    pub fn edited_ago(self, secs: f64, when: i64) -> String {
+        let secs = secs.max(0.0);
+        let (m, h, d) = ((secs / 60.0).floor() as i64, (secs / 3600.0).floor() as i64, (secs / 86_400.0).floor() as i64);
+        const MONTHS_EN: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+        const MONTHS_IT: [&str; 12] = ["gen", "feb", "mar", "apr", "mag", "giu", "lug", "ago", "set", "ott", "nov", "dic"];
+        let (y, mo, day) = civil(when.div_euclid(86_400));
+        match self {
+            Lang::En => match () {
+                _ if secs < 60.0 => "edited just now".into(),
+                _ if m < 60 => format!("edited {m} min ago"),
+                _ if h == 1 => "edited 1 hour ago".into(),
+                _ if h < 24 => format!("edited {h} hours ago"),
+                _ if d == 1 => "edited yesterday".into(),
+                _ if d < 7 => format!("edited {d} days ago"),
+                _ => format!("edited {day} {} {y}", MONTHS_EN[mo as usize - 1]),
+            },
+            Lang::It => match () {
+                _ if secs < 60.0 => "modificato adesso".into(),
+                _ if m < 60 => format!("modificato {m} min fa"),
+                _ if h == 1 => "modificato 1 ora fa".into(),
+                _ if h < 24 => format!("modificato {h} ore fa"),
+                _ if d == 1 => "modificato ieri".into(),
+                _ if d < 7 => format!("modificato {d} giorni fa"),
+                _ => format!("modificato il {day} {} {y}", MONTHS_IT[mo as usize - 1]),
+            },
         }
     }
 
@@ -361,5 +368,37 @@ mod tests {
         assert_eq!(Lang::En.t("sidebar.files"), "files");
         assert_eq!(Lang::It.t("sidebar.files"), "file");
         assert_eq!(Lang::It.t("sidebar.settings"), "Impostazioni");
+    }
+}
+
+/// Year, month and day of a day count since 1970 (Howard Hinnant's days-to-civil).
+fn civil(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (yoe + era * 400 + i64::from(m <= 2), m, d)
+}
+
+#[cfg(test)]
+mod edited_tests {
+    use super::Lang;
+
+    #[test]
+    fn edits_read_as_people_say_them() {
+        let it = |s: f64| Lang::It.edited_ago(s, 1_764_547_200 - s as i64);
+        assert_eq!(it(20.0), "modificato adesso");
+        assert_eq!(it(600.0), "modificato 10 min fa");
+        assert_eq!(it(3700.0), "modificato 1 ora fa");
+        assert_eq!(it(5.0 * 3600.0), "modificato 5 ore fa");
+        assert_eq!(it(30.0 * 3600.0), "modificato ieri");
+        assert_eq!(it(3.0 * 86_400.0), "modificato 3 giorni fa");
+        // 2025-12-01 minus 30 days.
+        assert_eq!(it(30.0 * 86_400.0), "modificato il 1 nov 2025");
+        assert_eq!(Lang::En.edited_ago(600.0, 0), "edited 10 min ago");
     }
 }
