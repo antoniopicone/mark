@@ -220,6 +220,8 @@ pub struct Persist {
     pub settings: Settings,
     /// Set once the sample folder exists, so deleting it does not bring it back.
     pub seeded: bool,
+    /// The first-run setup is done: a notes folder, and a backup or none.
+    pub onboarded: bool,
     /// The version that installed an update and restarted. The new version reads it once.
     pub updated_from: Option<String>,
     /// Folders Mark first opened only to show a file in them. They do not sync until the
@@ -238,6 +240,7 @@ impl Default for Persist {
             right_open: true,
             settings: Settings::default(),
             seeded: false,
+            onboarded: false,
             updated_from: None,
             sync_held: Default::default(),
         }
@@ -318,5 +321,18 @@ pub fn tilde(p: &std::path::Path) -> String {
             if rest.as_os_str().is_empty() { "~".into() } else { format!("~/{}", rest.to_string_lossy()) }
         }
         _ => p.to_string_lossy().into_owned(),
+    }
+}
+
+/// The home folder: `HOME`, or `USERPROFILE` on Windows.
+pub fn home_dir() -> PathBuf {
+    std::env::var_os("HOME").filter(|h| !h.is_empty()).or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from).unwrap_or_default()
+}
+
+/// A path typed with `~` at the start, as the home folder.
+pub fn expand_tilde(p: &str) -> String {
+    match p.strip_prefix("~/").or_else(|| (p == "~").then_some("")) {
+        Some(rest) => home_dir().join(rest).to_string_lossy().into_owned(),
+        None => p.to_string(),
     }
 }

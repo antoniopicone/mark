@@ -1,10 +1,13 @@
-//! Object stores: S3 and the S3-compatible services, Azure Blob Storage and Google Cloud Storage.
-//! Each one gets, puts and deletes objects under the remote folder (the prefix).
+//! Where a backup goes: a folder on this computer (the folder a cloud's own app keeps in step,
+//! such as iCloud Drive, Google Drive, OneDrive or Dropbox, or a mounted Samba share), a
+//! Nextcloud server over WebDAV, or an SFTP server. Each one gets, puts and deletes files under
+//! the remote folder (the prefix).
 
-use std::io::Read;
-use std::time::{Duration, Instant};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
-use super::sign::{self, SigV4, sha256_hex, uri_encode};
+use super::sign::uri_encode;
 
 /// Shared by the sync's worker threads, so each call takes `&self`.
 pub trait Store: Send + Sync {
@@ -12,7 +15,7 @@ pub trait Store: Send + Sync {
     fn get(&self, key: &str) -> Result<Option<Vec<u8>>, String>;
     fn put(&self, key: &str, body: &[u8]) -> Result<(), String>;
     fn delete(&self, key: &str) -> Result<(), String>;
-    /// The bucket or container, for messages.
+    /// Where the files go, for messages: "iCloud Drive", a server's name.
     fn place(&self) -> String;
 }
 
@@ -87,284 +90,386 @@ fn busy(code: u16) -> Option<String> {
     }
 }
 
-/// A message for a failed request, from its status and the service's XML or JSON error body.
-fn failure(code: u16, body: &[u8], secret_label: &str) -> String {
-    let text = String::from_utf8_lossy(body);
-    let tag = |t: &str| text.split(&format!("<{t}>")).nth(1).and_then(|r| r.split(&format!("</{t}>")).next()).map(str::to_string);
-    let code_name = tag("Code").unwrap_or_default();
+/// A message for a failed WebDAV request.
+fn failure(code: u16, body: &[u8]) -> String {
     if let Some(msg) = busy(code) {
         return msg;
     }
-    match (code, code_name.as_str()) {
-        (_, "NoSuchBucket") | (_, "ContainerNotFound") => "The bucket does not exist. Check the bucket name and the region.".into(),
-        (403, _) | (401, _) | (_, "SignatureDoesNotMatch") | (_, "InvalidAccessKeyId") | (_, "AuthenticationFailed") => {
-            format!("Access denied ({code}). Check the {secret_label}.")
-        }
-        (301, _) | (_, "PermanentRedirect") | (_, "AuthorizationHeaderMalformed") => "The bucket is in another region. Pick the region it was made in.".into(),
+    match code {
+        401 | 403 => format!("Access denied ({code}). Sign in to Nextcloud again, or check the user and the app password."),
+        404 => "The server has no WebDAV folder there. Check the server address.".into(),
+        507 => "The server is full (507).".into(),
         _ => {
-            let msg = tag("Message").unwrap_or_else(|| text.chars().take(160).collect());
+            let text = String::from_utf8_lossy(body);
+            let tag = |t: &str| text.split(&format!("<s:{t}>")).nth(1).and_then(|r| r.split(&format!("</s:{t}>")).next()).map(str::to_string);
+            let msg = tag("message").unwrap_or_else(|| text.chars().take(160).collect());
             format!("The server answered {code}. {msg}")
         }
     }
 }
 
-pub struct S3 {
-    /// `https://host[:port]`, no trailing slash.
-    pub endpoint: String,
-    pub bucket: String,
-    pub region: String,
-    pub access: String,
-    pub secret: String,
-    pub path_style: bool,
-    pub prefix: String,
-    /// The field name of the secret, for messages ("secret access key", "application key").
-    pub secret_label: String,
-    agent: ureq::Agent,
+/// A key the remote manifest names, as a path inside the remote folder. A key that would leave
+/// it (`..`, an absolute path, a drive) is refused, whatever the manifest says.
+pub(crate) fn checked(key: &str) -> Result<&str, String> {
+    let ok = !key.is_empty()
+        && !key.starts_with('/')
+        && !key.contains('\\')
+        && !key.contains('\0')
+        && !key.contains(':')
+        && key.split('/').all(|c| !c.is_empty() && c != "." && c != "..");
+    if ok { Ok(key) } else { Err(format!("The remote manifest names a file outside the remote folder: {key:?}.")) }
 }
 
-impl S3 {
-    #[allow(clippy::too_many_arguments)]
-    pub fn new(endpoint: &str, bucket: &str, region: &str, access: &str, secret: &str, path_style: bool, prefix: &str, secret_label: &str) -> S3 {
-        S3 {
-            endpoint: endpoint.trim().trim_end_matches('/').to_string(),
-            bucket: bucket.trim().to_string(),
-            region: if region.trim().is_empty() { "us-east-1".into() } else { region.trim().to_string() },
-            access: access.trim().to_string(),
-            secret: secret.trim().to_string(),
-            path_style,
-            prefix: prefix.to_string(),
-            secret_label: secret_label.to_string(),
-            agent: agent(),
+/// A folder on this computer. The cloud's own app (or the system, for a mounted share) moves
+/// the files to the cloud.
+pub struct Folder {
+    root: PathBuf,
+    name: String,
+}
+
+impl Folder {
+    /// `base` is the cloud's folder, which must be there; `prefix` the remote folder in it,
+    /// made on the first upload.
+    pub fn new(base: &Path, prefix: &str, name: &str) -> Result<Folder, String> {
+        if !base.is_dir() {
+            return Err(format!("Mark cannot find {}. Check that {name} is installed and signed in, or choose its folder again.", crate::store::tilde(base)));
         }
+        let mut root = base.to_path_buf();
+        for part in prefix.split('/').filter(|p| !p.is_empty()) {
+            if part == "." || part == ".." {
+                return Err("The remote folder cannot contain . or .. .".into());
+            }
+            root.push(part);
+        }
+        Ok(Folder { root, name: name.to_string() })
     }
 
-    fn request(&self, method: &str, key: &str, body: Option<&[u8]>) -> Result<(u16, Vec<u8>), String> {
-        let (scheme, host) = match self.endpoint.split_once("://") {
-            Some((s, h)) => (s, h.trim_end_matches('/')),
-            None => ("https", self.endpoint.as_str()),
-        };
-        let object = uri_encode(&format!("{}{key}", self.prefix), true);
-        let (host, uri) = if self.path_style {
-            (host.to_string(), format!("/{}/{object}", uri_encode(&self.bucket, false)))
-        } else {
-            (format!("{}.{host}", self.bucket), format!("/{object}"))
-        };
-        let payload = sha256_hex(body.unwrap_or(&[]));
-        retry(|| {
-        let (amz_date, date) = sign::amz_dates(sign::now_secs());
-        let headers = [("host", host.clone()), ("x-amz-content-sha256", payload.clone()), ("x-amz-date", amz_date.clone())];
-        let s = SigV4 { access: &self.access, secret: &self.secret, region: &self.region, service: "s3" };
-        let auth = s.authorization(method, &uri, "", &headers, &payload, &amz_date, &date);
-        let req = self
-            .agent
-            .request(method, &format!("{scheme}://{host}{uri}"))
-            .set("x-amz-content-sha256", &payload)
-            .set("x-amz-date", &amz_date)
-            .set("Authorization", &auth);
-        send(req, body)
-        })
+    fn path(&self, key: &str) -> Result<PathBuf, String> {
+        Ok(self.root.join(checked(key)?))
     }
 }
 
-impl Store for S3 {
+impl Store for Folder {
     fn get(&self, key: &str) -> Result<Option<Vec<u8>>, String> {
-        let (code, body) = self.request("GET", key, None)?;
-        match code {
-            200 => Ok(Some(body)),
-            404 if !String::from_utf8_lossy(&body).contains("NoSuchBucket") => Ok(None),
-            _ => Err(failure(code, &body, &self.secret_label)),
+        match std::fs::read(self.path(key)?) {
+            Ok(b) => Ok(Some(b)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(format!("Could not read {key} in {}: {e}", self.name)),
         }
     }
+
     fn put(&self, key: &str, body: &[u8]) -> Result<(), String> {
-        let (code, resp) = self.request("PUT", key, Some(body))?;
-        if (200..300).contains(&code) { Ok(()) } else { Err(failure(code, &resp, &self.secret_label)) }
+        let path = self.path(key)?;
+        crate::vault::write_atomic(&path, body).map_err(|e| format!("Could not write {key} in {}: {e}", self.name))
     }
+
     fn delete(&self, key: &str) -> Result<(), String> {
-        let (code, resp) = self.request("DELETE", key, None)?;
-        if (200..300).contains(&code) || code == 404 { Ok(()) } else { Err(failure(code, &resp, &self.secret_label)) }
+        let path = self.path(key)?;
+        match std::fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("Could not delete {key} in {}: {e}", self.name)),
+        }
+        // Folders left empty go too, up to the remote folder.
+        let mut dir = path.parent();
+        while let Some(d) = dir.filter(|d| d.starts_with(&self.root) && *d != self.root) {
+            if std::fs::remove_dir(d).is_err() {
+                break;
+            }
+            dir = d.parent();
+        }
+        Ok(())
     }
+
     fn place(&self) -> String {
-        self.bucket.clone()
+        self.name.clone()
     }
 }
 
-pub struct Azure {
-    pub account: String,
-    pub container: String,
-    /// The decoded account key, or None with a SAS token.
-    pub key: Option<Vec<u8>>,
-    pub sas: Option<String>,
-    pub prefix: String,
-    /// `https://<account>.blob.core.windows.net`, or another base for an emulator.
-    pub base: String,
+/// A Nextcloud (or any WebDAV) server: `base` is the user's files root, such as
+/// `https://cloud.example.com/remote.php/dav/files/anna`.
+pub struct WebDav {
     agent: ureq::Agent,
+    base: String,
+    prefix: String,
+    auth: String,
+    host: String,
+    /// Folders known to be there, so an upload makes each parent once.
+    made: std::sync::Mutex<std::collections::BTreeSet<String>>,
 }
 
-impl Azure {
-    pub fn new(account: &str, container: &str, auth: &str, secret: &str, prefix: &str) -> Result<Azure, String> {
-        let account = account.trim().to_string();
-        let (key, sas) = if auth == "sas" {
-            (None, Some(secret.trim().trim_start_matches('?').to_string()))
-        } else {
-            use base64::Engine;
-            let k = base64::engine::general_purpose::STANDARD.decode(secret.trim()).map_err(|_| "The account key is not valid base64. Copy it again from the Azure portal.".to_string())?;
-            (Some(k), None)
-        };
-        let base = std::env::var("MARK_AZURE_BASE").unwrap_or_else(|_| format!("https://{account}.blob.core.windows.net"));
-        Ok(Azure { account, container: container.trim().to_string(), key, sas, prefix: prefix.to_string(), base, agent: agent() })
-    }
-
-    fn request(&self, method: &str, key: &str, body: Option<&[u8]>) -> Result<(u16, Vec<u8>), String> {
-        let blob = uri_encode(&format!("{}{key}", self.prefix), true);
-        let base_path = self.base.split_once("://").map_or("", |(_, rest)| rest.find('/').map_or("", |i| &rest[i..]));
-        let path = format!("{}/{}/{blob}", base_path.trim_end_matches('/'), uri_encode(&self.container, false));
-        let mut url = format!("{}/{}/{blob}", self.base.trim_end_matches('/'), uri_encode(&self.container, false));
-        if let Some(s) = &self.sas {
-            url.push('?');
-            url.push_str(s);
-        }
-        retry(|| {
-        let date = sign::rfc1123(sign::now_secs());
-        let mut x_ms = vec![("x-ms-date", date), ("x-ms-version", "2021-08-06".to_string())];
-        if method == "PUT" {
-            x_ms.push(("x-ms-blob-type", "BlockBlob".to_string()));
-        }
-        let mut req = self.agent.request(method, &url);
-        for (k, v) in &x_ms {
-            req = req.set(k, v);
-        }
-        if let Some(k) = &self.key {
-            let len = body.map_or(String::new(), |b| if b.is_empty() { String::new() } else { b.len().to_string() });
-            let auth = sign::azure_shared_key(k, &self.account, method, &len, &x_ms, &format!("/{}{path}", self.account));
-            req = req.set("Authorization", &auth);
-        }
-        send(req, body)
-        })
-    }
-}
-
-impl Store for Azure {
-    fn get(&self, key: &str) -> Result<Option<Vec<u8>>, String> {
-        let (code, body) = self.request("GET", key, None)?;
-        match code {
-            200 => Ok(Some(body)),
-            404 if !String::from_utf8_lossy(&body).contains("ContainerNotFound") => Ok(None),
-            _ => Err(failure(code, &body, if self.sas.is_some() { "SAS token" } else { "account key" })),
-        }
-    }
-    fn put(&self, key: &str, body: &[u8]) -> Result<(), String> {
-        let (code, resp) = self.request("PUT", key, Some(body))?;
-        if (200..300).contains(&code) { Ok(()) } else { Err(failure(code, &resp, if self.sas.is_some() { "SAS token" } else { "account key" })) }
-    }
-    fn delete(&self, key: &str) -> Result<(), String> {
-        let (code, resp) = self.request("DELETE", key, None)?;
-        if (200..300).contains(&code) || code == 404 { Ok(()) } else { Err(failure(code, &resp, "account key")) }
-    }
-    fn place(&self) -> String {
-        self.container.clone()
-    }
-}
-
-/// Google Cloud Storage with a service account key: a signed JWT buys an OAuth token, and the
-/// JSON API moves the objects.
-pub struct Gcs {
-    pub bucket: String,
-    pub prefix: String,
-    email: String,
-    key: rsa::PrivateKey,
-    token_uri: String,
-    token: std::sync::Mutex<Option<(String, Instant)>>,
-    agent: ureq::Agent,
-}
-
-impl Gcs {
-    pub fn new(bucket: &str, json: &str, prefix: &str) -> Result<Gcs, String> {
-        let v: serde_json::Value = serde_json::from_str(json).map_err(|_| "The service account key is not valid JSON. Paste the whole key file.".to_string())?;
-        let s = |k: &str| v.get(k).and_then(|x| x.as_str()).map(str::to_string);
-        let email = s("client_email").ok_or("The key file has no client_email.")?;
-        let pem = s("private_key").ok_or("The key file has no private_key.")?;
-        use rsa::pkcs8::DecodePrivateKey;
-        let key = rsa::PrivateKey::from_pkcs8_pem(&pem).map_err(|_| "The private key in the key file could not be read.".to_string())?;
-        Ok(Gcs {
-            bucket: bucket.trim().to_string(),
-            prefix: prefix.to_string(),
-            email,
-            key,
-            // The signed request for a token goes only to Google, over TLS.
-            token_uri: s("token_uri").filter(|u| u.starts_with("https://") && u.split('/').nth(2).is_some_and(|h| h == "googleapis.com" || h.ends_with(".googleapis.com"))).unwrap_or_else(|| "https://oauth2.googleapis.com/token".into()),
-            token: Default::default(),
-            agent: agent(),
-        })
-    }
-
-    fn token(&self) -> Result<String, String> {
-        let mut slot = self.token.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some((t, until)) = &*slot
-            && Instant::now() < *until
-        {
-            return Ok(t.clone());
-        }
+impl WebDav {
+    pub fn new(base: &str, user: &str, pass: &str, prefix: &str) -> Result<WebDav, String> {
         use base64::Engine;
-        let b64 = |b: &[u8]| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b);
-        let now = sign::now_secs();
-        let header = b64(br#"{"alg":"RS256","typ":"JWT"}"#);
-        let claims = serde_json::json!({
-            "iss": self.email, "scope": "https://www.googleapis.com/auth/devstorage.read_write",
-            "aud": self.token_uri, "iat": now, "exp": now + 3600,
-        });
-        let body = format!("{header}.{}", b64(claims.to_string().as_bytes()));
-        use rsa::signature::{SignatureEncoding, Signer};
-        let signer = rsa::pkcs1v15::SigningKey::<sha2::Sha256>::new(self.key.clone());
-        let sig = signer.sign(body.as_bytes()).to_vec();
-        let jwt = format!("{body}.{}", b64(&sig));
-        let form = format!("grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion={jwt}");
-        let (code, resp) = retry(|| send(self.agent.post(&self.token_uri).set("Content-Type", "application/x-www-form-urlencoded"), Some(form.as_bytes())))?;
-        if code != 200 {
-            return Err(format!("Google refused the service account key ({code}). Check that the key is current."));
+        let base = base.trim().trim_end_matches('/').to_string();
+        if !super::clouds::transport_ok(&base) {
+            return Err("Outside your local network, the server address must start with https://.".into());
         }
-        let v: serde_json::Value = serde_json::from_slice(&resp).map_err(|e| e.to_string())?;
-        let t = v.get("access_token").and_then(|x| x.as_str()).ok_or("Google gave no access token.")?.to_string();
-        let ttl = v.get("expires_in").and_then(|x| x.as_u64()).unwrap_or(3600).saturating_sub(120);
-        *slot = Some((t.clone(), Instant::now() + Duration::from_secs(ttl)));
-        Ok(t)
+        if user.trim().is_empty() || pass.is_empty() {
+            return Err("Sign in to Nextcloud first.".into());
+        }
+        let host = base.split("://").nth(1).and_then(|r| r.split('/').next()).unwrap_or("").to_string();
+        let auth = format!("Basic {}", base64::engine::general_purpose::STANDARD.encode(format!("{}:{pass}", user.trim())));
+        Ok(WebDav { agent: agent(), base, prefix: prefix.to_string(), auth, host, made: Default::default() })
     }
 
-    fn object_url(&self, key: &str) -> String {
-        format!("https://storage.googleapis.com/storage/v1/b/{}/o/{}", uri_encode(&self.bucket, false), uri_encode(&format!("{}{key}", self.prefix), false))
+    fn url(&self, key: &str) -> String {
+        format!("{}/{}", self.base, uri_encode(&format!("{}{key}", self.prefix), true))
+    }
+
+    fn call(&self, method: &str, key: &str, body: Option<&[u8]>) -> Result<(u16, Vec<u8>), String> {
+        let url = self.url(key);
+        retry(|| send(self.agent.request(method, &url).set("Authorization", &self.auth), body))
+    }
+
+    /// Makes the folders above `key`, from the top down.
+    fn make_parents(&self, key: &str) -> Result<(), String> {
+        let full = format!("{}{key}", self.prefix);
+        let parts: Vec<&str> = full.split('/').collect();
+        for i in 1..parts.len() {
+            let dir = parts[..i].join("/");
+            if dir.is_empty() || self.made.lock().map(|m| m.contains(&dir)).unwrap_or(false) {
+                continue;
+            }
+            let url = format!("{}/{}/", self.base, uri_encode(&dir, true));
+            let (code, body) = retry(|| send(self.agent.request("MKCOL", &url).set("Authorization", &self.auth), None))?;
+            // 405: the folder is already there.
+            if !(200..300).contains(&code) && code != 405 {
+                return Err(failure(code, &body));
+            }
+            if let Ok(mut m) = self.made.lock() {
+                m.insert(dir);
+            }
+        }
+        Ok(())
     }
 }
 
-impl Store for Gcs {
+impl Store for WebDav {
     fn get(&self, key: &str) -> Result<Option<Vec<u8>>, String> {
-        let t = self.token()?;
-        let (code, body) = retry(|| send(self.agent.get(&format!("{}?alt=media", self.object_url(key))).set("Authorization", &format!("Bearer {t}")), None))?;
-        if let Some(msg) = busy(code) {
-            return Err(msg);
-        }
+        let (code, body) = self.call("GET", checked(key)?, None)?;
         match code {
             200 => Ok(Some(body)),
-            404 if !String::from_utf8_lossy(&body).contains("bucket does not exist") => Ok(None),
-            404 => Err("The bucket does not exist. Check the bucket name.".into()),
-            401 | 403 => Err(format!("Access denied ({code}). Give the service account the Storage Object Admin role on the bucket.")),
-            _ => Err(format!("Google Cloud answered {code}.")),
+            404 => Ok(None),
+            _ => Err(failure(code, &body)),
         }
     }
+
     fn put(&self, key: &str, body: &[u8]) -> Result<(), String> {
-        let t = self.token()?;
-        let url = format!(
-            "https://storage.googleapis.com/upload/storage/v1/b/{}/o?uploadType=media&name={}",
-            uri_encode(&self.bucket, false),
-            uri_encode(&format!("{}{key}", self.prefix), false)
-        );
-        let (code, _) = retry(|| send(self.agent.post(&url).set("Authorization", &format!("Bearer {t}")).set("Content-Type", "application/octet-stream"), Some(body)))?;
-        if (200..300).contains(&code) { Ok(()) } else { Err(busy(code).unwrap_or_else(|| format!("Google Cloud refused the upload ({code})."))) }
+        let key = checked(key)?;
+        let (mut code, mut out) = self.call("PUT", key, Some(body))?;
+        // 409 or 404: a folder above it is missing.
+        if code == 409 || code == 404 {
+            self.make_parents(key)?;
+            (code, out) = self.call("PUT", key, Some(body))?;
+        }
+        if (200..300).contains(&code) { Ok(()) } else { Err(failure(code, &out)) }
     }
+
     fn delete(&self, key: &str) -> Result<(), String> {
-        let t = self.token()?;
-        let (code, _) = retry(|| send(self.agent.delete(&self.object_url(key)).set("Authorization", &format!("Bearer {t}")), None))?;
-        if (200..300).contains(&code) || code == 404 { Ok(()) } else { Err(busy(code).unwrap_or_else(|| format!("Google Cloud refused the delete ({code})."))) }
+        let (code, body) = self.call("DELETE", checked(key)?, None)?;
+        if (200..300).contains(&code) || code == 404 { Ok(()) } else { Err(failure(code, &body)) }
     }
+
     fn place(&self) -> String {
-        self.bucket.clone()
+        format!("Nextcloud ({})", self.host)
+    }
+}
+
+/// An SFTP server, through the system's `sftp` command in batch mode. It signs in with an SSH
+/// key: the agent's, the user's SSH config, or a key file. A server seen for the first time is
+/// trusted and remembered in Mark's own known_hosts file; a changed key is refused.
+pub struct Sftp {
+    target: String,
+    port: String,
+    key_file: Option<String>,
+    /// The folder on the server, ending in `/` unless empty (the login folder).
+    dir: String,
+    known_hosts: Option<PathBuf>,
+}
+
+impl Sftp {
+    pub fn new(host: &str, port: &str, user: &str, key_file: &str, dir: &str, prefix: &str) -> Result<Sftp, String> {
+        let host = host.trim();
+        let ok = |s: &str| !s.is_empty() && !s.starts_with('-') && s.chars().all(|c| c.is_ascii_alphanumeric() || "-._:[]".contains(c));
+        if !ok(host) {
+            return Err("Enter the server's host name.".into());
+        }
+        let user = user.trim();
+        if !user.is_empty() && !user.chars().all(|c| c.is_ascii_alphanumeric() || "-._".contains(c)) {
+            return Err("The user name can hold letters, digits, - . and _ only.".into());
+        }
+        let port = if port.trim().is_empty() { "22".to_string() } else { port.trim().to_string() };
+        if port.parse::<u16>().is_err() {
+            return Err("The port is a number, such as 22.".into());
+        }
+        let base = dir.trim().trim_end_matches('/');
+        let mut d = if base.is_empty() { String::new() } else { format!("{base}/") };
+        d.push_str(prefix);
+        let target = if user.is_empty() { host.to_string() } else { format!("{user}@{host}") };
+        let key_file = Some(key_file.trim()).filter(|k| !k.is_empty()).map(crate::store::expand_tilde);
+        let known_hosts = crate::store::dirs().map(|d| d.config().join("known_hosts"));
+        Ok(Sftp { target, port, key_file, dir: d, known_hosts })
+    }
+
+    /// `"path"` as sftp's batch parser reads it, with its globbing characters escaped.
+    fn quote(p: &str) -> String {
+        let mut out = String::from('"');
+        for c in p.chars() {
+            if matches!(c, '"' | '\\' | '*' | '?' | '[' | ']') {
+                out.push('\\');
+            }
+            out.push(c);
+        }
+        out.push('"');
+        out
+    }
+
+    /// Runs a batch script. Ok(None) when it worked, Ok(Some(stderr)) when a command failed.
+    fn run(&self, script: &str) -> Result<Option<String>, String> {
+        let mut cmd = std::process::Command::new("sftp");
+        cmd.args(["-q", "-b", "-", "-P", &self.port, "-o", "BatchMode=yes", "-o", "ConnectTimeout=20", "-o", "StrictHostKeyChecking=accept-new"]);
+        if let Some(kh) = &self.known_hosts {
+            if let Some(dir) = kh.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            cmd.arg("-o").arg(format!("UserKnownHostsFile=\"{}\" ~/.ssh/known_hosts", kh.display()));
+        }
+        if let Some(k) = &self.key_file {
+            cmd.arg("-i").arg(k);
+        }
+        // One connection serves the calls of a sync.
+        if cfg!(unix) {
+            let sock = std::env::temp_dir().join("mark-sftp-%C");
+            cmd.arg("-o").arg("ControlMaster=auto").arg("-o").arg(format!("ControlPath={}", sock.display())).arg("-o").arg("ControlPersist=30");
+        }
+        cmd.arg("--").arg(&self.target);
+        cmd.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped());
+        let mut child = cmd.spawn().map_err(|e| format!("Could not run sftp: {e}. Install OpenSSH."))?;
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(script.as_bytes());
+        }
+        let out = child.wait_with_output().map_err(|e| format!("sftp failed: {e}"))?;
+        if out.status.success() {
+            return Ok(None);
+        }
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        let lower = err.to_lowercase();
+        if lower.contains("permission denied (publickey") || lower.contains("permission denied, please try again") {
+            return Err(format!("{} refused the SSH key. Add your key to the server, or choose a key file.", self.target));
+        }
+        if lower.contains("host key verification failed") || lower.contains("remote host identification has changed") {
+            return Err(format!("The SSH key of {} changed since Mark first connected. Mark does not connect until you check it.", self.target));
+        }
+        if lower.contains("could not resolve") || lower.contains("connection refused") || lower.contains("timed out") || lower.contains("connection closed") {
+            return Err(format!("Could not reach {}: {}", self.target, err.lines().last().unwrap_or("")));
+        }
+        Ok(Some(err))
+    }
+
+    fn remote(&self, key: &str) -> Result<String, String> {
+        Ok(format!("{}{}", self.dir, checked(key)?))
+    }
+
+    fn temp(&self) -> PathBuf {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static N: AtomicUsize = AtomicUsize::new(0);
+        std::env::temp_dir().join(format!("mark-sftp-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)))
+    }
+}
+
+impl Store for Sftp {
+    fn get(&self, key: &str) -> Result<Option<Vec<u8>>, String> {
+        let remote = self.remote(key)?;
+        let tmp = self.temp();
+        let res = self.run(&format!("get {} {}\n", Sftp::quote(&remote), Sftp::quote(&tmp.to_string_lossy())));
+        let out = match res? {
+            None => std::fs::read(&tmp).map(Some).map_err(|e| format!("Could not read the download: {e}")),
+            Some(err) => {
+                let lower = err.to_lowercase();
+                if lower.contains("not found") || lower.contains("no such file") {
+                    Ok(None)
+                } else {
+                    Err(format!("SFTP could not read {key}: {}", err.lines().last().unwrap_or("")))
+                }
+            }
+        };
+        let _ = std::fs::remove_file(&tmp);
+        out
+    }
+
+    fn put(&self, key: &str, body: &[u8]) -> Result<(), String> {
+        let remote = self.remote(key)?;
+        let tmp = self.temp();
+        std::fs::write(&tmp, body).map_err(|e| format!("Could not stage the upload: {e}"))?;
+        let mut script = String::new();
+        let parts: Vec<&str> = remote.split('/').collect();
+        for i in 1..parts.len() {
+            let dir = parts[..i].join("/");
+            if !dir.is_empty() {
+                // `-` goes on when the folder is there already.
+                script.push_str(&format!("-mkdir {}\n", Sftp::quote(&dir)));
+            }
+        }
+        script.push_str(&format!("put {} {}\n", Sftp::quote(&tmp.to_string_lossy()), Sftp::quote(&remote)));
+        let res = self.run(&script);
+        let _ = std::fs::remove_file(&tmp);
+        match res? {
+            None => Ok(()),
+            Some(err) => Err(format!("SFTP could not write {key}: {}", err.lines().last().unwrap_or(""))),
+        }
+    }
+
+    fn delete(&self, key: &str) -> Result<(), String> {
+        let remote = self.remote(key)?;
+        self.run(&format!("-rm {}\n", Sftp::quote(&remote))).map(|_| ())
+    }
+
+    fn place(&self) -> String {
+        self.target.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keys_stay_inside_the_remote_folder() {
+        for bad in ["../x.md", "a/../../x", "/etc/passwd", "a//b", "C:/x", "a\\..\\x", "", "./a"] {
+            assert!(checked(bad).is_err(), "{bad}");
+        }
+        for good in ["a.md", "Notes/Blåbær og fløte.md", ".mark/manifest.json", "Ideas (draft) #2.md"] {
+            assert!(checked(good).is_ok(), "{good}");
+        }
+    }
+
+    #[test]
+    fn a_folder_store_writes_reads_and_tidies_up() {
+        let base = std::env::temp_dir().join(format!("mark-folder-store-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let s = Folder::new(&base, "Mark/Notes/", "Test").unwrap();
+        assert_eq!(s.get("a/b.md").unwrap(), None);
+        s.put("a/b.md", b"hi").unwrap();
+        assert_eq!(std::fs::read(base.join("Mark/Notes/a/b.md")).unwrap(), b"hi");
+        assert_eq!(s.get("a/b.md").unwrap().as_deref(), Some(&b"hi"[..]));
+        s.delete("a/b.md").unwrap();
+        s.delete("a/b.md").unwrap();
+        assert!(!base.join("Mark/Notes/a").exists(), "the empty folder goes too");
+        assert!(base.join("Mark/Notes").exists(), "the remote folder stays");
+        assert!(s.put("../escape.md", b"x").is_err());
+        assert!(Folder::new(&base.join("missing"), "", "Test").is_err());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn sftp_paths_are_quoted_for_batch_mode() {
+        assert_eq!(Sftp::quote("Notes/Ideas [draft] \"x\".md"), "\"Notes/Ideas \\[draft\\] \\\"x\\\".md\"");
+        assert!(Sftp::new("-oProxyCommand=x", "", "", "", "", "").is_err());
+        assert!(Sftp::new("host", "", "anna; rm", "", "", "").is_err());
+        let s = Sftp::new("example.com", "2222", "anna", "", "backups/", "Mark/Notes/").unwrap();
+        assert_eq!(s.remote("a.md").unwrap(), "backups/Mark/Notes/a.md");
+        assert_eq!(s.target, "anna@example.com");
     }
 }

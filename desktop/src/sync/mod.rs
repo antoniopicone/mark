@@ -1,4 +1,4 @@
-//! Sync: keeps a notes folder the same on every device through an object store.
+//! Sync: keeps a notes folder the same on every device through a backup place (`clouds.rs`).
 //!
 //! The remote folder holds `.mark/format.json` (plain: whether the notes are encrypted, and the
 //! key's salt), a manifest (`.mark/manifest.json`, or `.mark/manifest.bin` when encrypted)
@@ -9,7 +9,9 @@
 //! `SYNC.md` describes the format for other implementations.
 
 pub mod app;
+pub mod clouds;
 pub mod crypto;
+pub mod google;
 pub mod sign;
 pub mod store;
 
@@ -40,51 +42,82 @@ impl Remote {
 
     /// A stable id for this folder on this store, for the last-sync record.
     fn id(&self, root: &Path) -> String {
-        let key = format!("{}|{}|{}|{}|{}", root.display(), self.provider, self.val("bucket", ""), self.val("container", ""), self.prefix);
+        let place = match self.provider.as_str() {
+            "nextcloud" => format!("{}|{}", self.val("server", ""), self.val("user", "")),
+            "sftp" => format!("{}|{}|{}", self.val("host", ""), self.val("user", ""), self.val("dir", "")),
+            "gdrive" => self.val("account", ""),
+            _ => self.val("root", ""),
+        };
+        let key = format!("{}|{}|{place}|{}", root.display(), self.provider, self.prefix);
         sign::sha256_hex(key.as_bytes())[..20].to_string()
+    }
+
+    /// The folder of the backup the settings of `s` describe, for the settings to show.
+    pub fn folder_of(s: &crate::app::App) -> Option<PathBuf> {
+        s.remote().and_then(|r| r.folder())
+    }
+
+    /// The folder a folder-based backup writes into: the one chosen in the settings, else
+    /// where the cloud's app keeps its folder, or where the system mounts the Samba share.
+    pub fn folder(&self) -> Option<PathBuf> {
+        let chosen = self.val("root", "");
+        if !chosen.is_empty() {
+            return Some(PathBuf::from(crate::store::expand_tilde(&chosen)));
+        }
+        match self.provider.as_str() {
+            "samba" => clouds::samba_mount(&self.val("address", "")),
+            id => clouds::detect(id),
+        }
     }
 }
 
-/// The region the settings show first for a provider, used until one is picked.
-fn default_region(pid: &str) -> &'static str {
-    crate::ui::settings_sync::PROVIDERS.iter().find(|p| p.id == pid).and_then(|p| p.regions.first()).map_or("us-east-1", |r| r.0)
+/// A message when a folder backup would write into the notes folder, or around it.
+pub fn overlap(r: &Remote, root: &Path) -> Option<String> {
+    if clouds::provider(&r.provider).via != clouds::Via::Folder {
+        return None;
+    }
+    let base = r.folder()?;
+    let base = base.canonicalize().unwrap_or(base);
+    let target = r.prefix.split('/').filter(|p| !p.is_empty()).fold(base, |p, part| p.join(part));
+    let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    (target.starts_with(&root) || root.starts_with(&target)).then(|| "The backup folder is inside the notes folder, or holds it. Choose another place.".to_string())
 }
 
-/// The remote folder inside the bucket, always ending in `/` unless empty.
+/// The remote folder inside the backup place, always ending in `/` unless empty.
 pub fn clean_prefix(p: &str) -> String {
     let t = p.trim().trim_matches('/');
     if t.is_empty() { String::new() } else { format!("{t}/") }
 }
 
 pub fn open_store(r: &Remote) -> Result<Box<dyn Store>, String> {
-    let pid = r.provider.as_str();
-    let region = r.val("region", default_region(pid));
-    let s3 = |endpoint: String, sign_region: &str, path_style: bool, secret_label: &str| -> Box<dyn Store> {
-        Box::new(store::S3::new(&endpoint, &r.val("bucket", ""), sign_region, &r.val("accessKey", ""), &r.val("secretKey", ""), path_style, &r.prefix, secret_label))
-    };
-    Ok(match pid {
-        "s3" => s3(format!("https://s3.{region}.amazonaws.com"), &region, false, "secret access key"),
-        "hetzner" => s3(format!("https://{region}.your-objectstorage.com"), &region, true, "secret access key"),
-        "r2" => s3(format!("https://{}.r2.cloudflarestorage.com", r.val("accountId", "")), "auto", true, "secret access key"),
-        "b2" => s3(format!("https://s3.{region}.backblazeb2.com"), &region, true, "application key"),
-        "do" => s3(format!("https://{region}.digitaloceanspaces.com"), "us-east-1", true, "secret access key"),
-        "wasabi" => s3(format!("https://s3.{region}.wasabisys.com"), &region, true, "secret access key"),
-        "scaleway" => s3(format!("https://s3.{region}.scw.cloud"), &region, true, "secret access key"),
-        "ovh" => s3(format!("https://s3.{region}.io.cloud.ovh.net"), &region, true, "secret access key"),
-        "custom" => s3(r.val("endpoint", ""), &r.val("region", "us-east-1"), r.val("addressing", "path") != "vhost", "secret access key"),
-        "azure" => Box::new(store::Azure::new(&r.val("account", ""), &r.val("container", ""), &r.val("azAuth", "key"), &r.val("azKey", ""), &r.prefix)?),
-        "gcs" if r.val("gcsAuth", "sa") == "hmac" => Box::new(store::S3::new(
-            "https://storage.googleapis.com",
-            &r.val("bucket", ""),
-            "auto",
-            &r.val("hmacId", ""),
-            &r.val("hmacSecret", ""),
-            true,
-            &r.prefix,
-            "HMAC secret",
-        )),
-        "gcs" => Box::new(store::Gcs::new(&r.val("bucket", ""), &r.val("gcsJson", ""), &r.prefix)?),
-        _ => return Err("Pick a storage backend first.".into()),
+    let pv = clouds::provider(&r.provider);
+    Ok(match pv.via {
+        clouds::Via::None => return Err("Pick where the backup goes first.".into()),
+        clouds::Via::Folder => {
+            let Some(base) = r.folder() else {
+                return Err(match r.provider.as_str() {
+                    "samba" => "Enter the share's address, such as smb://server/share, or choose its folder.".into(),
+                    _ => format!("Mark cannot find the {} folder on this computer. Install {} and sign in, or choose its folder.", pv.name, pv.name),
+                });
+            };
+            Box::new(store::Folder::new(&base, &r.prefix, pv.name)?)
+        }
+        clouds::Via::WebDav => {
+            let server = clouds::nextcloud_server(&r.val("server", ""))?;
+            let user = r.val("user", "");
+            let id = r.val("userId", &user);
+            Box::new(store::WebDav::new(&clouds::nextcloud_dav(&server, &id), &user, &r.val("appPassword", ""), &r.prefix)?)
+        }
+        clouds::Via::Google => {
+            let mut client = google::Client::new(&r.val("clientId", ""), &r.val("clientSecret", ""))?;
+            // A test server stands in for Google.
+            if cfg!(test) && let Some(api) = r.cfg.get("testApi") {
+                client.api = api.clone();
+                client.token_url = format!("{api}/token");
+            }
+            Box::new(google::GDrive::new(client, &r.val("refreshToken", ""), &r.prefix)?)
+        }
+        clouds::Via::Sftp => Box::new(store::Sftp::new(&r.val("host", ""), &r.val("port", "22"), &r.val("user", ""), &r.val("keyFile", ""), &r.val("dir", ""), &r.prefix)?),
     })
 }
 
@@ -296,7 +329,7 @@ pub fn test(r: &Remote, local_notes: usize, synced_before: bool) -> Result<Strin
     let images = files.len() - notes;
     let plural = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
     let held = if images > 0 { format!("{} and {}", plural(notes, "note", "notes"), plural(images, "image", "images")) } else { plural(notes, "note", "notes") };
-    let folder = if r.prefix.is_empty() { "The bucket".to_string() } else { format!("The remote folder {}", r.prefix.trim_end_matches('/')) };
+    let folder = if r.prefix.is_empty() { "The backup place".to_string() } else { format!("The remote folder {}", r.prefix.trim_end_matches('/')) };
     Ok(if !files.is_empty() && !synced_before {
         // A first sync with notes on both sides joins them. Say so, so a remote folder that
         // belongs to another notes folder is easy to see.

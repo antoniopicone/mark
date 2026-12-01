@@ -95,12 +95,20 @@ unsafe fn add_app_items(app: &NSApplication, menu: &NSMenu) {
     }
 }
 
-/// The app menu items `add_app_items` made, titled with the app's labels (`rune::set_labels`).
+/// The app menu's standard items, titled with the app's labels (`rune::set_labels`): the ones
+/// `add_app_items` made, and winit's own (About, Services, Hide, Quit), known by their actions.
+/// Mark: winit's items too, so its app menu speaks the app's language (vendor/rune/MARK.md).
 unsafe fn relabel_app_items(menu: &NSMenu) {
     // SAFETY: as `ensure`.
     unsafe {
         let name = NSProcessInfo::processInfo().processName().to_string();
-        for entry in (0..menu.numberOfItems()).filter_map(|i| menu.itemAtIndex(i)).filter(|i| i.tag() == APP_ITEM) {
+        let services = NSApplication::sharedApplication(MainThreadMarker::from(menu)).servicesMenu();
+        for entry in (0..menu.numberOfItems()).filter_map(|i| menu.itemAtIndex(i)) {
+            let ours = entry.tag() == APP_ITEM;
+            // Of the items with a submenu, only Services: an app's own submenu keeps its title.
+            if !ours && entry.submenu().is_some() && entry.submenu() != services {
+                continue;
+            }
             let label = match entry.action().map(|a| a.name().to_owned()).as_deref() {
                 Some("orderFrontStandardAboutPanel:") => Label::About(&name),
                 Some("hide:") => Label::Hide(&name),

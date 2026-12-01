@@ -48,7 +48,7 @@ pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         s.quit(tx);
         return true;
     }
-    if !ev.mods.cmd || s.screen != Screen::Vault {
+    if !ev.mods.cmd || s.screen != Screen::Vault || s.setup.is_some() {
         return false;
     }
     let shift = ev.mods.shift;

@@ -1,16 +1,17 @@
 # Mark sync format
 
-Mark keeps a notes folder the same on every device through an object store that you own. The
+Mark keeps a notes folder the same on every device through a backup place that you choose:
+iCloud Drive, Google Drive, OneDrive, Dropbox, Nextcloud, a Samba share or an SFTP server. The
 desktop app uses the format in this file. Another app that follows it can
 read and write the same notes.
 
 The reference code is in `desktop/src/sync/`. The tests in `desktop/src/sync/tests.rs` run two
-devices against one bucket.
+devices against one place: in memory, in a folder, and on a WebDAV test server.
 
 ## Remote folder
 
-All objects of one notes folder sit under one key prefix. The default prefix is
-`mark/<folder name>/`. You can change it in the **Remote folder** field. The prefix always ends
+All files of one notes folder sit under one prefix. The default prefix is
+`Mark/<folder name>/`. You can change it in the **Backup folder** field. The prefix always ends
 in `/`, unless it is empty.
 
 Each notes folder on a device has its own prefix. Two notes folders with one prefix merge their
@@ -173,58 +174,78 @@ note or image, it compares the current file with the hash the sync saw. If the t
 writes the download as a conflict copy. A delete from another device applies only to a file
 that did not change.
 
-## Stores
+## Places
 
-All S3 requests use AWS Signature Version 4 with the service `s3`. Each request signs the
-`host`, `x-amz-content-sha256` and `x-amz-date` headers. The payload hash is the SHA-256 of the
-body. A GET that returns 404 with the code `NoSuchKey` means that the object does not exist.
+A backup goes to one of these places. They are the ones that Cloud Backup in
+[try-ubuntu](https://github.com/antoniopicone/try-ubuntu) offers. Each place stores files under
+the prefix, which the place names its **Backup folder**. The default is `Mark/<folder name>/`.
 
-| Provider id | Endpoint | Signing region | Addressing |
+| Provider id | Place | How the files get there |
+| --- | --- | --- |
+| `none` | No backup | Nothing syncs. |
+| `icloud` | iCloud Drive | A folder that the cloud's app keeps in step |
+| `gdrive` | Google Drive | The Drive API, after a sign-in in the browser |
+| `onedrive` | OneDrive | A folder that the cloud's app keeps in step |
+| `dropbox` | Dropbox | A folder that the cloud's app keeps in step |
+| `samba` | A Samba share | The folder where the system mounts the share |
+| `nextcloud` | Nextcloud | WebDAV |
+| `sftp` | An SFTP server | The system's `sftp` command |
+
+**A folder.** An app writes each file at `<folder>/<prefix><key>`, and deletes a file and then
+the folders it leaves empty. The cloud's own app uploads the files. The field `root` holds a
+folder that the person chose. Without it, the desktop app looks for the cloud's folder:
+
+| Place | macOS | Windows | Linux |
 | --- | --- | --- | --- |
-| `s3` | `https://s3.<region>.amazonaws.com` | the region | virtual-hosted |
-| `hetzner` | `https://<region>.your-objectstorage.com` | the region | path-style |
-| `r2` | `https://<accountId>.r2.cloudflarestorage.com` | `auto` | path-style |
-| `b2` | `https://s3.<region>.backblazeb2.com` | the region | path-style |
-| `do` | `https://<region>.digitaloceanspaces.com` | `us-east-1` | path-style |
-| `wasabi` | `https://s3.<region>.wasabisys.com` | the region | path-style |
-| `scaleway` | `https://s3.<region>.scw.cloud` | the region | path-style |
-| `ovh` | `https://s3.<region>.io.cloud.ovh.net` | the region | path-style |
-| `custom` | the `endpoint` field | the `region` field | the `addressing` field |
-| `gcs` with HMAC keys | `https://storage.googleapis.com` | `auto` | path-style |
+| iCloud Drive | `~/Library/Mobile Documents/com~apple~CloudDocs` | `~/iCloudDrive` | `~/iCloud` |
+| OneDrive | `~/Library/CloudStorage/OneDrive*` | `%OneDrive%` | `~/OneDrive` |
+| Dropbox | `~/Library/CloudStorage/Dropbox` | `~/Dropbox` | `~/Dropbox` |
+| Samba (`address` is `smb://server/share/path`) | `/Volumes/share/path` | `\\server\share\path` | GVFS's `smb-share:` folder |
 
-The provider fields are `bucket`, `accessKey`, `secretKey` and `region`. R2 also has
-`accountId`. The prefix is not a provider field: the settings keep one prefix for each notes
-folder, in `folders`. A custom server also has `endpoint` and `addressing`, which is `path` or `vhost`.
-Without a picked region, an app uses the first region that the settings list for the provider.
+The Linux folders are where try-ubuntu mounts each cloud. A backup folder must not be inside the
+notes folder, or hold it.
 
-**Google Cloud Storage with a service account key** (`gcsAuth` is `sa`):
+**Nextcloud.** The fields are `server`, `user`, `userId` and `appPassword`. First the app finds
+the server: `GET <address>/status.php` must answer `installed: true`, and the address it ends
+at, after any redirect, is the server. The app password comes from Nextcloud's Login Flow v2:
+post an empty body to `<server>/index.php/login/v2`, open the `login` address in the browser,
+and post the `token` to the `poll` endpoint every 2 seconds until it answers 200 with
+`loginName` and `appPassword`. A server behind a proxy can name itself with `http://`: on its
+own host, the app uses the scheme it reached the server with. `userId` is the account's id
+from `GET <server>/ocs/v2.php/cloud/user?format=json` (with `OCS-APIRequest: true`), which
+can differ from `loginName`, such as an email address. Files are at
+`<server>/remote.php/dav/files/<userId>/<prefix><key>`, with Basic auth of `user` and
+`appPassword`. A PUT that
+answers 409 or 404 makes each missing folder with MKCOL (405: the folder is there), then puts
+the file again. A GET that answers 404 means that the file does not exist. The server must be
+reached over `https://`, except on the local network (a private address, `.local`, `.lan`,
+`.home.arpa`, or a name without a dot), where `http://` is allowed. An address typed without
+a scheme is tried with `https://` first.
 
-1. Sign a JWT with RS256 and the `private_key` from the key file in `gcsJson`. The claims are
-   `iss` set to `client_email`, `scope` set to
-   `https://www.googleapis.com/auth/devstorage.read_write`, `aud` set to `token_uri`, `iat`, and
-   `exp` set to `iat` plus 3600.
-2. Post it to `token_uri` as the `assertion` of the grant type
-   `urn:ietf:params:oauth:grant-type:jwt-bearer`.
-3. Send the access token as `Authorization: Bearer <token>` to the JSON API:
-   - Get an object: `GET /storage/v1/b/<bucket>/o/<key>?alt=media`
-   - Put an object: `POST /upload/storage/v1/b/<bucket>/o?uploadType=media&name=<key>`
-   - Delete an object: `DELETE /storage/v1/b/<bucket>/o/<key>`
+**Google Drive.** The fields are `refreshToken` and `account`, and `clientId` and
+`clientSecret` when the build has no OAuth client of its own (`MARK_GOOGLE_CLIENT_ID` and
+`MARK_GOOGLE_CLIENT_SECRET` at build time). The client is of Google's "Desktop app" type. The
+sign-in is OAuth 2.0 with PKCE (S256) and a loopback address, `http://127.0.0.1:<port>`, with
+the scope `https://www.googleapis.com/auth/drive.file`, so the app sees only the files it
+made. A file's path is a chain of folders by name in My Drive, from `root`: the app finds each
+with `files.list` (`'<parent>' in parents and name = '<name>' and trashed = false`) and makes
+the missing ones. It puts a new file with a multipart upload, replaces one with a media
+upload, and deletes one by moving it to the trash (`trashed: true`).
 
-The key in these paths is fully URL-encoded, `/` included. The fields for HMAC keys are `hmacId`
-and `hmacSecret`.
+**SFTP.** The fields are `host`, `port`, `user`, `keyFile` and `dir`, the folder on the server
+in which the prefix starts. The desktop app runs `sftp -b -` with `BatchMode=yes`, so it signs
+in with an SSH key only: the agent's, the one in `~/.ssh/config`, or `keyFile`. A server seen
+for the first time is trusted and its key is kept in `known_hosts` in Mark's config folder. A
+key that changed is refused.
 
-**Azure Blob Storage** uses `https://<account>.blob.core.windows.net/<container>/<key>` with
-`x-ms-version: 2021-08-06`. A PUT sends `x-ms-blob-type: BlockBlob`. The fields are `account`,
-`container`, `azAuth` and `azKey`. With `azAuth` set to `key`, `azKey` is the base64 account
-key, and each request carries a Shared Key signature. With `azAuth` set to `sas`, `azKey` is a
-SAS token that the app appends to the URL as the query string. The token needs read, write,
-create and delete permissions on the container.
+A key that the remote manifest names is a path inside the prefix. An app refuses a key that is
+empty, absolute, holds `\`, `:` or a NUL, or has an empty, `.` or `..` part.
 
 ## Requests
 
 A device tries a request again up to 4 times, after 0.5, 1, 2 and 4 seconds, when the answer is
 429, 500, 502, 503 or 504, or when the connection fails. It does not try again after a DNS error
-or a URL that is not valid. Each try signs the request again. Downloads, uploads and deletes run
+or a URL that is not valid. Downloads, uploads and deletes run
 8 at a time. The manifest is written after all of them.
 
 ## When a device syncs

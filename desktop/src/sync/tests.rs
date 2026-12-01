@@ -161,25 +161,30 @@ fn a_wrong_passphrase_is_refused() {
 
 type Objects = Arc<Mutex<BTreeMap<String, Vec<u8>>>>;
 
-/// A small S3 server for tests. It checks the signature of each request the way S3 does, from
-/// the path and headers it received, then keeps the objects of one bucket in memory.
-fn s3_server(secret: &'static str) -> (String, Objects) {
-    s3_server_failing(secret, 0)
+/// A small Nextcloud WebDAV server for tests. It checks Basic auth, keeps the files of one user
+/// in memory, and refuses a file whose folder was not made first, as WebDAV does.
+fn dav_server(pass: &'static str) -> (String, Objects) {
+    dav_server_failing(pass, 0)
 }
 
-/// `s3_server` that answers 504 to every `fail_every`-th request (0 never, 1 always), as a
-/// gateway in front of a busy store does.
-fn s3_server_failing(secret: &'static str, fail_every: usize) -> (String, Objects) {
+/// `dav_server` that answers 504 to every `fail_every`-th request (0 never, 1 always), as a
+/// gateway in front of a busy server does.
+fn dav_server_failing(pass: &'static str, fail_every: usize) -> (String, Objects) {
+    use base64::Engine;
     let count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     use std::io::{BufRead, BufReader, Read, Write};
     let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", l.local_addr().unwrap());
     let objects: Objects = Arc::default();
     let o2 = objects.clone();
+    let want = format!("Basic {}", base64::engine::general_purpose::STANDARD.encode(format!("test:{pass}")));
     std::thread::spawn(move || {
+        let dirs: Arc<Mutex<BTreeSet<String>>> = Arc::new(Mutex::new(["/remote.php/dav/files/test".to_string()].into()));
         for stream in l.incoming().flatten() {
             let objects = o2.clone();
             let count = count.clone();
+            let dirs = dirs.clone();
+            let want = want.clone();
             std::thread::spawn(move || {
                 let mut w = stream.try_clone().unwrap();
                 let mut r = BufReader::new(stream);
@@ -204,27 +209,29 @@ fn s3_server_failing(secret: &'static str, fail_every: usize) -> (String, Object
                     let len: usize = headers.get("content-length").and_then(|v| v.parse().ok()).unwrap_or(0);
                     let mut body = vec![0u8; len];
                     r.read_exact(&mut body).unwrap();
-                    let h = |k: &str| headers.get(k).cloned().unwrap_or_default();
-                    let auth = h("authorization");
-                    let date = h("x-amz-date");
-                    let region = auth.split("Credential=").nth(1).and_then(|c| c.split('/').nth(2)).unwrap_or("").to_string();
-                    let signed = [("host", h("host")), ("x-amz-content-sha256", h("x-amz-content-sha256")), ("x-amz-date", date.clone())];
-                    let s = sign::SigV4 { access: "test", secret, region: &region, service: "s3" };
-                    let want = s.authorization(&method, &path, "", &signed, &h("x-amz-content-sha256"), &date, &date[..8.min(date.len())]);
                     let n = count.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+                    let parent = |p: &str| p.trim_end_matches('/').rsplit_once('/').map_or(String::new(), |(a, _)| a.to_string());
                     let (code, out): (u16, Vec<u8>) = if fail_every > 0 && n % fail_every == 0 {
                         (504, b"<html><body><h1>504 Gateway Time-out</h1></body></html>".to_vec())
-                    } else if auth != want || h("x-amz-content-sha256") != sign::sha256_hex(&body) {
-                        (403, b"<Error><Code>SignatureDoesNotMatch</Code></Error>".to_vec())
-                    } else if !path.starts_with("/notes/") {
-                        (404, b"<Error><Code>NoSuchBucket</Code></Error>".to_vec())
+                    } else if headers.get("authorization") != Some(&want) {
+                        (401, Vec::new())
+                    } else if !path.starts_with("/remote.php/dav/files/test/") {
+                        (404, Vec::new())
                     } else {
                         let mut o = objects.lock().unwrap();
+                        let mut d = dirs.lock().unwrap();
                         match method.as_str() {
-                            "GET" => o.get(&path).map_or((404, b"<Error><Code>NoSuchKey</Code></Error>".to_vec()), |b| (200, b.clone())),
+                            "GET" => o.get(&path).map_or((404, Vec::new()), |b| (200, b.clone())),
+                            "PUT" if !d.contains(&parent(&path)) => (409, Vec::new()),
                             "PUT" => {
                                 o.insert(path.clone(), body);
-                                (200, Vec::new())
+                                (201, Vec::new())
+                            }
+                            "MKCOL" if d.contains(path.trim_end_matches('/')) => (405, Vec::new()),
+                            "MKCOL" if !d.contains(&parent(&path)) => (409, Vec::new()),
+                            "MKCOL" => {
+                                d.insert(path.trim_end_matches('/').to_string());
+                                (201, Vec::new())
                             }
                             "DELETE" => {
                                 o.remove(&path);
@@ -244,23 +251,23 @@ fn s3_server_failing(secret: &'static str, fail_every: usize) -> (String, Object
     (url, objects)
 }
 
-fn custom(endpoint: &str, bucket: &str, secret: &str, encrypt: bool) -> Remote {
+fn nextcloud(server: &str, pass: &str, encrypt: bool) -> Remote {
     let mut cfg = BTreeMap::new();
-    for (k, v) in [("endpoint", endpoint), ("bucket", bucket), ("accessKey", "test"), ("secretKey", secret), ("addressing", "path"), ("region", "eu-north-1")] {
+    for (k, v) in [("server", server), ("user", "test"), ("appPassword", pass)] {
         cfg.insert(k.to_string(), v.to_string());
     }
-    Remote { provider: "custom".into(), cfg, prefix: clean_prefix("mark/Field Notes"), encrypt, pass: "a long enough passphrase".into() }
+    Remote { provider: "nextcloud".into(), cfg, prefix: clean_prefix("mark/Field Notes"), encrypt, pass: "a long enough passphrase".into() }
 }
 
 #[test]
-fn s3_requests_are_signed_and_stored() {
-    let (url, objects) = s3_server("testsecret");
+fn nextcloud_requests_are_authorized_and_stored() {
+    let (url, objects) = dav_server("apppass");
     for encrypt in [false, true] {
-        let mut r = custom(&url, "notes", "testsecret", encrypt);
+        let mut r = nextcloud(&url, "apppass", encrypt);
         if encrypt {
             r.prefix = clean_prefix("mark/Secret Notes");
         }
-        let tag = format!("http-{encrypt}");
+        let tag = format!("dav-{encrypt}");
         let (a, b) = (Device::new(&tag, "laptop"), Device::new(&tag, "phone"));
         a.write("Notater/Blåbær og fløte.md", "# Blåbær");
         a.write("Ideas (draft) #2.md", "# Ideas");
@@ -270,36 +277,62 @@ fn s3_requests_are_signed_and_stored() {
         first.save_base().unwrap();
         let out = run_with(store.as_ref(), &r, &b.root, "phone", &b.base).unwrap();
         assert_eq!(out.pulls.len(), 2);
-        assert!(test(&r, 2, true).unwrap().starts_with("Connected to notes. It holds 2 notes"), "{:?}", test(&r, 2, true));
+        let place = format!("Nextcloud ({})", url.trim_start_matches("http://"));
+        assert!(test(&r, 2, true).unwrap().starts_with(&format!("Connected to {place}. It holds 2 notes")), "{:?}", test(&r, 2, true));
         let first = test(&r, 5, false).unwrap();
         assert!(first.contains("holds 2 notes, and this folder has 5 notes. The first sync brings them together."), "{first}");
         std::fs::remove_file(a.root.join("Ideas (draft) #2.md")).unwrap();
         assert_eq!(run_with(store.as_ref(), &r, &a.root, "laptop", &a.base).unwrap().deleted_remote, 1);
     }
     let keys: Vec<String> = objects.lock().unwrap().keys().cloned().collect();
-    assert!(keys.contains(&"/notes/mark/Field%20Notes/Notater/Bl%C3%A5b%C3%A6r%20og%20fl%C3%B8te.md".to_string()), "{keys:?}");
-    assert!(keys.contains(&"/notes/mark/Field%20Notes/.mark/manifest.json".to_string()), "{keys:?}");
-    assert!(keys.contains(&"/notes/mark/Secret%20Notes/.mark/manifest.bin".to_string()), "{keys:?}");
+    let at = "/remote.php/dav/files/test/mark/";
+    assert!(keys.contains(&format!("{at}Field%20Notes/Notater/Bl%C3%A5b%C3%A6r%20og%20fl%C3%B8te.md")), "{keys:?}");
+    assert!(keys.contains(&format!("{at}Field%20Notes/.mark/manifest.json")), "{keys:?}");
+    assert!(keys.contains(&format!("{at}Secret%20Notes/.mark/manifest.bin")), "{keys:?}");
     assert!(!keys.iter().any(|k| k.contains("Ideas")), "the deleted note is gone: {keys:?}");
-    assert!(!keys.iter().any(|k| k.starts_with("/notes/mark/Secret%20Notes/Notater")), "encrypted names hide paths: {keys:?}");
+    assert!(!keys.iter().any(|k| k.starts_with(&format!("{at}Secret%20Notes/Notater"))), "encrypted names hide paths: {keys:?}");
 }
 
 #[test]
-fn s3_errors_say_what_to_fix() {
-    let (url, _) = s3_server("testsecret");
-    let err = test(&custom(&url, "notes", "wrong", false), 0, false).unwrap_err();
-    assert_eq!(err, "Access denied (403). Check the secret access key.");
-    let err = test(&custom(&url, "other", "testsecret", false), 0, false).unwrap_err();
-    assert!(err.starts_with("The bucket does not exist"), "{err}");
-    let err = test(&custom("http://127.0.0.1:9", "notes", "testsecret", false), 0, false).unwrap_err();
+fn nextcloud_errors_say_what_to_fix() {
+    let (url, _) = dav_server("apppass");
+    let err = test(&nextcloud(&url, "wrong", false), 0, false).unwrap_err();
+    assert!(err.starts_with("Access denied (401)."), "{err}");
+    let err = test(&nextcloud("http://127.0.0.1:9", "apppass", false), 0, false).unwrap_err();
     assert_eq!(err, "Could not reach 127.0.0.1:9. The connection was refused or timed out.");
+    let err = test(&nextcloud("http://cloud.example.com", "apppass", false), 0, false).unwrap_err();
+    assert!(err.contains("https://"), "{err}");
 }
 
-/// Two app windows, each with its own notes folder, sync through the S3 test server: the first
+/// A cloud's folder (iCloud Drive and the others): the notes go in as plain files under the
+/// remote folder, and a second device gets them back.
+#[test]
+fn a_cloud_folder_holds_a_readable_copy() {
+    let cloud = std::env::temp_dir().join(format!("mark-cloud-folder-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&cloud);
+    std::fs::create_dir_all(&cloud).unwrap();
+    let mut cfg = BTreeMap::new();
+    cfg.insert("root".to_string(), cloud.to_string_lossy().into_owned());
+    let r = Remote { provider: "icloud".into(), cfg, prefix: clean_prefix("Mark/Field Notes"), encrypt: false, pass: String::new() };
+    let (a, b) = (Device::new("cloud", "laptop"), Device::new("cloud", "phone"));
+    a.write("Journal/Today.md", "# Today");
+    let store = open_store(&r).unwrap();
+    assert_eq!(store.place(), "iCloud Drive");
+    run_with(store.as_ref(), &r, &a.root, "laptop", &a.base).unwrap().save_base().unwrap();
+    assert_eq!(std::fs::read_to_string(cloud.join("Mark/Field Notes/Journal/Today.md")).unwrap(), "# Today");
+    let out = run_with(store.as_ref(), &r, &b.root, "phone", &b.base).unwrap();
+    assert_eq!(out.pulls.len(), 1);
+    let mut missing = r.clone();
+    missing.cfg.insert("root".into(), cloud.join("nope").to_string_lossy().into_owned());
+    assert!(test(&missing, 0, false).unwrap_err().contains("cannot find"));
+    let _ = std::fs::remove_dir_all(&cloud);
+}
+
+/// Two app windows, each with its own notes folder, sync through the WebDAV test server: the first
 /// sync uploads, the second device gets the note, an edit comes back, and an edit made during a
 /// sync is kept beside the remote text.
 #[test]
-fn two_apps_sync_through_s3() {
+fn two_apps_sync_through_nextcloud() {
     use rune::{Env, Runtime};
     let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
     let dir = std::env::temp_dir().join(format!("mark-appsync-{}", std::process::id()));
@@ -310,22 +343,22 @@ fn two_apps_sync_through_s3() {
         std::env::set_var("XDG_CONFIG_HOME", dir.join("cfg"));
         std::env::set_var("XDG_DATA_HOME", dir.join("data"));
     }
-    let (url, _) = s3_server("testsecret");
+    let (url, _) = dav_server("apppass");
     let open = |name: &str, notes: &[(&str, &str)]| {
         let root = dir.join(name);
         std::fs::create_dir_all(&root).unwrap();
         for (p, t) in notes {
             std::fs::write(root.join(p), t).unwrap();
         }
-        let mut rt = Runtime::new(crate::app::init(), crate::ui::view, (1280.0, 800.0), Env { system_dark: false, scale: 1.0 });
+        let mut rt = Runtime::new(crate::app::init_sample(), crate::ui::view, (1280.0, 800.0), Env { system_dark: false, scale: 1.0 });
         rt.poll = Some(|s: &mut crate::app::App, t, tx| s.poll(t, tx));
-        let remote = custom(&url, "notes", "testsecret", false);
+        let remote = nextcloud(&url, "apppass", false);
         rt.update(move |s, tx| {
             let key = root.to_string_lossy().into_owned();
             s.open_vault(root, tx);
             let sy = &mut s.persist.settings.sync;
-            sy.provider = "custom".into();
-            sy.cfg.insert("custom".into(), remote.cfg.clone());
+            sy.provider = "nextcloud".into();
+            sy.cfg.insert("nextcloud".into(), remote.cfg.clone());
             // Two notes folders with other names share one remote folder only when told to.
             sy.folders.insert(key, "mark/apps/".into());
             sy.when = "manual".into();
@@ -550,8 +583,8 @@ fn live_burst() {
 /// them all gives a message without its HTML page.
 #[test]
 fn a_busy_gateway_is_retried() {
-    let (url, objects) = s3_server_failing("testsecret", 3);
-    let r = custom(&url, "notes", "testsecret", false);
+    let (url, objects) = dav_server_failing("apppass", 3);
+    let r = nextcloud(&url, "apppass", false);
     let (a, b) = (Device::new("flaky", "laptop"), Device::new("flaky", "phone"));
     for i in 0..40 {
         a.write(&format!("Note {i}.md"), &format!("# {i}"));
@@ -562,8 +595,8 @@ fn a_busy_gateway_is_retried() {
     let out = run_with(store.as_ref(), &r, &b.root, "phone", &b.base).unwrap();
     assert_eq!(out.pulls.len(), 40);
     assert!(objects.lock().unwrap().len() >= 42);
-    let (url, _) = s3_server_failing("testsecret", 1);
-    let err = test(&custom(&url, "notes", "testsecret", false), 0, false).unwrap_err();
+    let (url, _) = dav_server_failing("apppass", 1);
+    let err = test(&nextcloud(&url, "apppass", false), 0, false).unwrap_err();
     assert_eq!(err, "The storage service did not answer in time (504). Mark tries again on the next sync.");
 }
 
@@ -633,4 +666,300 @@ fn pins_sync() {
     let before = bucket.0.lock().unwrap().clone();
     sync_pins(&laptop, &mut bucket, &r, &mut lp);
     assert_eq!(*bucket.0.lock().unwrap(), before);
+}
+
+/// A small stand-in for Google: the token endpoint (with PKCE) and the part of the Drive API
+/// Mark uses, with folders as files that have ids and parents.
+mod drive_mock {
+    use std::collections::BTreeMap;
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Clone, Debug)]
+    pub struct File {
+        pub name: String,
+        pub parent: String,
+        pub folder: bool,
+        pub data: Vec<u8>,
+        pub trashed: bool,
+    }
+
+    #[derive(Default)]
+    pub struct State {
+        pub files: BTreeMap<String, File>,
+        pub next: usize,
+        /// Access tokens Google still accepts.
+        pub valid: Vec<String>,
+        /// The PKCE challenge of the sign-in under way.
+        pub challenge: String,
+        pub refreshes: usize,
+    }
+
+    fn decode(s: &str) -> String {
+        let b = s.replace('+', " ");
+        let bytes = b.as_bytes();
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i] == b'%' && i + 2 < bytes.len() + 1 && i + 3 <= bytes.len() {
+                out.push(u8::from_str_radix(&b[i + 1..i + 3], 16).unwrap());
+                i += 3;
+            } else {
+                out.push(bytes[i]);
+                i += 1;
+            }
+        }
+        String::from_utf8(out).unwrap()
+    }
+
+    fn params(q: &str) -> BTreeMap<String, String> {
+        q.split('&').filter_map(|kv| kv.split_once('=')).map(|(k, v)| (decode(k), decode(v))).collect()
+    }
+
+    /// The quoted literals of a Drive query, in order, unescaped.
+    fn literals(q: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut cur: Option<String> = None;
+        let mut chars = q.chars();
+        while let Some(c) = chars.next() {
+            match (&mut cur, c) {
+                (Some(s), '\\') => s.push(chars.next().unwrap()),
+                (Some(_), '\'') => out.push(cur.take().unwrap()),
+                (Some(s), c) => s.push(c),
+                (None, '\'') => cur = Some(String::new()),
+                _ => {}
+            }
+        }
+        out
+    }
+
+    fn handle(st: &mut State, method: &str, target: &str, headers: &BTreeMap<String, String>, body: Vec<u8>) -> (u16, Vec<u8>) {
+        let (path, query) = target.split_once('?').unwrap_or((target, ""));
+        let q = params(query);
+        if path == "/token" {
+            let f = params(std::str::from_utf8(&body).unwrap());
+            st.next += 1;
+            let tok = format!("t{}", st.next);
+            return match f.get("grant_type").map(String::as_str) {
+                Some("authorization_code") => {
+                    use base64::Engine;
+                    let v = f.get("code_verifier").cloned().unwrap_or_default();
+                    let made = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(<sha2::Sha256 as sha2::Digest>::digest(v.as_bytes()));
+                    if f.get("code").map(String::as_str) != Some("good-code") || made != st.challenge {
+                        return (400, br#"{"error":"invalid_grant"}"#.to_vec());
+                    }
+                    st.valid.push(tok.clone());
+                    (200, format!(r#"{{"access_token":"{tok}","refresh_token":"r1","expires_in":3600}}"#).into_bytes())
+                }
+                Some("refresh_token") if f.get("refresh_token").map(String::as_str) == Some("r1") => {
+                    st.refreshes += 1;
+                    st.valid.push(tok.clone());
+                    (200, format!(r#"{{"access_token":"{tok}","expires_in":3600}}"#).into_bytes())
+                }
+                _ => (400, br#"{"error":"invalid_grant"}"#.to_vec()),
+            };
+        }
+        let auth = headers.get("authorization").cloned().unwrap_or_default();
+        if !st.valid.iter().any(|t| auth == format!("Bearer {t}")) {
+            return (401, br#"{"error":{"message":"Invalid Credentials"}}"#.to_vec());
+        }
+        let json = |v: serde_json::Value| (200, v.to_string().into_bytes());
+        match (method, path) {
+            ("GET", "/drive/v3/about") => json(serde_json::json!({"user": {"emailAddress": "anna@example.com"}})),
+            ("GET", "/drive/v3/files") => {
+                let query = q.get("q").cloned().unwrap_or_default();
+                let lits = literals(&query);
+                let (parent, name, folder) = (&lits[0], &lits[1], !query.contains("mimeType !="));
+                let found: Vec<serde_json::Value> = st.files.iter().filter(|(_, f)| f.parent == *parent && f.name == *name && f.folder == folder && !f.trashed).map(|(id, _)| serde_json::json!({"id": id})).collect();
+                json(serde_json::json!({ "files": found }))
+            }
+            ("POST", "/drive/v3/files") => {
+                let m: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                st.next += 1;
+                let id = format!("f{}", st.next);
+                st.files.insert(id.clone(), File { name: m["name"].as_str().unwrap().into(), parent: m["parents"][0].as_str().unwrap().into(), folder: m["mimeType"] == "application/vnd.google-apps.folder", data: Vec::new(), trashed: false });
+                json(serde_json::json!({ "id": id }))
+            }
+            ("POST", "/upload/drive/v3/files") => {
+                let ctype = headers.get("content-type").cloned().unwrap_or_default();
+                let boundary = ctype.split("boundary=").nth(1).unwrap();
+                let sep = format!("--{boundary}");
+                let text = body;
+                let find = |hay: &[u8], needle: &[u8], from: usize| hay[from..].windows(needle.len()).position(|w| w == needle).map(|p| p + from);
+                let a = find(&text, b"\r\n\r\n", 0).unwrap() + 4;
+                let a_end = find(&text, sep.as_bytes(), a).unwrap() - 2;
+                let meta: serde_json::Value = serde_json::from_slice(&text[a..a_end]).unwrap();
+                let b = find(&text, b"\r\n\r\n", a_end).unwrap() + 4;
+                let b_end = find(&text, format!("\r\n{sep}--").as_bytes(), b).unwrap();
+                st.next += 1;
+                let id = format!("f{}", st.next);
+                st.files.insert(id.clone(), File { name: meta["name"].as_str().unwrap().into(), parent: meta["parents"][0].as_str().unwrap().into(), folder: false, data: text[b..b_end].to_vec(), trashed: false });
+                json(serde_json::json!({ "id": id }))
+            }
+            ("PATCH", p) if p.starts_with("/upload/drive/v3/files/") => {
+                let id = &p["/upload/drive/v3/files/".len()..];
+                match st.files.get_mut(id) {
+                    Some(f) => {
+                        f.data = body;
+                        json(serde_json::json!({ "id": id }))
+                    }
+                    None => (404, Vec::new()),
+                }
+            }
+            ("GET", p) if p.starts_with("/drive/v3/files/") && q.get("alt").map(String::as_str) == Some("media") => {
+                match st.files.get(&p["/drive/v3/files/".len()..]) {
+                    Some(f) if !f.trashed => (200, f.data.clone()),
+                    _ => (404, Vec::new()),
+                }
+            }
+            ("PATCH", p) if p.starts_with("/drive/v3/files/") => {
+                let m: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                match st.files.get_mut(&p["/drive/v3/files/".len()..]) {
+                    Some(f) => {
+                        f.trashed = m["trashed"].as_bool().unwrap_or(f.trashed);
+                        json(serde_json::json!({}))
+                    }
+                    None => (404, Vec::new()),
+                }
+            }
+            _ => (404, Vec::new()),
+        }
+    }
+
+    pub fn start() -> (String, Arc<Mutex<State>>) {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        let state: Arc<Mutex<State>> = Arc::default();
+        let s2 = state.clone();
+        std::thread::spawn(move || {
+            for stream in l.incoming().flatten() {
+                let st = s2.clone();
+                std::thread::spawn(move || {
+                    let mut w = stream.try_clone().unwrap();
+                    let mut r = BufReader::new(stream);
+                    loop {
+                        let mut line = String::new();
+                        if r.read_line(&mut line).unwrap_or(0) == 0 {
+                            return;
+                        }
+                        let mut parts = line.split_whitespace();
+                        let (method, target) = (parts.next().unwrap_or("").to_string(), parts.next().unwrap_or("").to_string());
+                        let mut headers = BTreeMap::new();
+                        loop {
+                            let mut h = String::new();
+                            r.read_line(&mut h).unwrap();
+                            let h = h.trim_end();
+                            if h.is_empty() {
+                                break;
+                            }
+                            let (k, v) = h.split_once(':').unwrap();
+                            headers.insert(k.trim().to_lowercase(), v.trim().to_string());
+                        }
+                        let len: usize = headers.get("content-length").and_then(|v| v.parse().ok()).unwrap_or(0);
+                        let mut body = vec![0u8; len];
+                        r.read_exact(&mut body).unwrap();
+                        let (code, out) = handle(&mut st.lock().unwrap(), &method, &target, &headers, body);
+                        let head = format!("HTTP/1.1 {code} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n", out.len());
+                        if w.write_all(head.as_bytes()).and_then(|_| w.write_all(&out)).is_err() {
+                            return;
+                        }
+                    }
+                });
+            }
+        });
+        (url, state)
+    }
+}
+
+fn gdrive(api: &str) -> Remote {
+    let mut cfg = BTreeMap::new();
+    for (k, v) in [("clientId", "test.apps.googleusercontent.com"), ("clientSecret", "s"), ("refreshToken", "r1"), ("testApi", api)] {
+        cfg.insert(k.to_string(), v.to_string());
+    }
+    Remote { provider: "gdrive".into(), cfg, prefix: clean_prefix("Mark/Field Notes"), encrypt: false, pass: String::new() }
+}
+
+/// Two devices sync through Google Drive: folders are made once each, even with uploads side
+/// by side, an edit replaces the file, a delete moves it to Drive's trash, and an expired
+/// token is renewed.
+#[test]
+fn two_devices_sync_through_google_drive() {
+    let (api, drive) = drive_mock::start();
+    let r = gdrive(&api);
+    let (a, b) = (Device::new("gdrive", "laptop"), Device::new("gdrive", "phone"));
+    for i in 0..12 {
+        a.write(&format!("Journal/2026/Day {i}.md"), &format!("# Day {i}"));
+    }
+    a.write("Anna's \"quoted\" note.md", "# Quotes");
+    let store = open_store(&r).unwrap();
+    assert_eq!(store.place(), "Google Drive");
+    let first = run_with(store.as_ref(), &r, &a.root, "laptop", &a.base).unwrap();
+    assert_eq!(first.uploaded, 13);
+    first.save_base().unwrap();
+    {
+        let st = drive.lock().unwrap();
+        let folders: Vec<&str> = st.files.values().filter(|f| f.folder).map(|f| f.name.as_str()).collect();
+        let mut sorted = folders.clone();
+        sorted.sort();
+        assert_eq!(sorted, vec![".mark", "2026", "Field Notes", "Journal", "Mark"], "each folder once: {folders:?}");
+        assert!(st.files.values().any(|f| f.name == "Anna's \"quoted\" note.md" && f.data == b"# Quotes"));
+    }
+    // A second device, with a token that Google stopped accepting.
+    drive.lock().unwrap().valid.clear();
+    let store_b = open_store(&r).unwrap();
+    let out = run_with(store_b.as_ref(), &r, &b.root, "phone", &b.base).unwrap();
+    assert_eq!(out.pulls.len(), 13);
+    for p in &out.pulls {
+        b.write(&p.path, &p.text);
+    }
+    out.save_base().unwrap();
+    b.write("Journal/2026/Day 3.md", "# Day 3, edited");
+    run_with(store_b.as_ref(), &r, &b.root, "phone", &b.base).unwrap().save_base().unwrap();
+    std::fs::remove_file(a.root.join("Journal/2026/Day 5.md")).unwrap();
+    let out = run_with(store.as_ref(), &r, &a.root, "laptop", &a.base).unwrap();
+    assert_eq!(out.pulls.iter().map(|p| p.text.as_str()).collect::<Vec<_>>(), vec!["# Day 3, edited"]);
+    assert_eq!(out.deleted_remote, 1);
+    let st = drive.lock().unwrap();
+    assert!(st.files.values().any(|f| f.name == "Day 5.md" && f.trashed), "a delete goes to the trash");
+    assert_eq!(st.files.values().filter(|f| f.name == "Day 3.md").count(), 1, "an edit replaces the file");
+    assert!(st.refreshes >= 2);
+}
+
+/// The browser's side of Google's sign-in: Mark opens a page with a PKCE challenge, the
+/// browser comes back to Mark's one-time address with a code, and Mark trades it, with the
+/// verifier, for a refresh token. A visit with another state is not taken.
+#[test]
+fn google_sign_in_comes_back_to_mark() {
+    let (api, drive) = drive_mock::start();
+    let mut client = super::google::Client::new("test.apps.googleusercontent.com", "s").unwrap();
+    client.token_url = format!("{api}/token");
+    client.api = api.clone();
+    let flow = super::google::start(client).unwrap();
+    let q: BTreeMap<String, String> = flow.url.split_once('?').unwrap().1.split('&').filter_map(|kv| kv.split_once('=')).map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    assert_eq!(q["scope"], "https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fdrive.file");
+    assert_eq!(q["code_challenge_method"], "S256");
+    drive.lock().unwrap().challenge = q["code_challenge"].clone();
+    let redirect = q["redirect_uri"].replace("%3A", ":").replace("%2F", "/");
+    assert!(redirect.starts_with("http://127.0.0.1:"), "{redirect}");
+    let state = q["state"].clone();
+    let page = super::google::Page { done: "done".into(), failed: "failed".into() };
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let browser = std::thread::spawn(move || {
+        let get = |path: &str| {
+            let mut out = String::new();
+            let addr = redirect.trim_start_matches("http://");
+            let mut s = std::net::TcpStream::connect(addr).unwrap();
+            use std::io::{Read, Write};
+            write!(s, "GET {path} HTTP/1.1\r\nHost: {addr}\r\n\r\n").unwrap();
+            let _ = s.read_to_string(&mut out);
+            out
+        };
+        assert!(get("/favicon.ico").starts_with("HTTP/1.1 404"));
+        assert!(get("/?code=stolen&state=other").starts_with("HTTP/1.1 404"));
+        get(&format!("/?code=good-code&state={state}&scope=x"))
+    });
+    let login = super::google::wait(flow, page, &stop).unwrap();
+    assert!(browser.join().unwrap().contains("done"));
+    assert_eq!(login.refresh_token, "r1");
+    assert_eq!(login.account, "anna@example.com");
 }

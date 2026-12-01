@@ -22,11 +22,11 @@ pub enum Mode {
     Preview,
 }
 
+/// The first-run setup's steps: where the notes go, then where their backup goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Panel {
-    Files,
-    Search,
-    Tags,
+pub enum Setup {
+    Folder,
+    Backup,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,6 +79,12 @@ pub struct Sel {
 
 pub struct App {
     pub screen: Screen,
+    /// The first-run setup, while it shows.
+    pub setup: Option<Setup>,
+    /// Where "Create a new folder" makes it. None is the documents folder.
+    pub new_parent: Option<PathBuf>,
+    /// What the macOS menu bar shows now (`menus.rs`).
+    menu_shown: crate::menus::Shown,
     pub persist: Persist,
     pub vault: Option<Vault>,
     pub names: Names,
@@ -91,13 +97,15 @@ pub struct App {
     /// The Pinned group in the tree is open.
     pub pins_open: bool,
     pub mode: Mode,
-    pub left_panel: Panel,
+    /// The tags the file tree shows notes of: a note shows when it has every one.
+    pub tag_filter: BTreeSet<String>,
+    /// When the status bar's "edited … ago" last moved on, on the app clock.
+    edited_tick: f64,
     pub query: TextEdit,
     pub palette: Option<Palette>,
     pub settings_open: bool,
     pub set_sec: Sec,
     pub focus: bool,
-    pub vault_menu: bool,
     pub renaming: Option<TextEdit>,
     pub creating: Option<TextEdit>,
     /// The heading at the top of the preview, for the outline's dot.
@@ -174,9 +182,15 @@ pub struct Unlocked {
 pub fn init() -> App {
     let mut persist = store::load();
     let writer = Writer::start(None);
-    seed_sample(&mut persist);
+    // Mark versions before the setup had a folder open, or the sample, from their first run.
+    if !persist.onboarded && (persist.seeded || persist.last.is_some() || !persist.vaults.is_empty()) {
+        persist.onboarded = true;
+    }
     let mut app = App {
         screen: Screen::Welcome,
+        setup: None,
+        new_parent: None,
+        menu_shown: Default::default(),
         persist,
         vault: None,
         names: Names::default(),
@@ -187,13 +201,13 @@ pub fn init() -> App {
         pinned: Vec::new(),
         pins_open: true,
         mode: Mode::Source,
-        left_panel: Panel::Files,
+        tag_filter: BTreeSet::new(),
+        edited_tick: 0.0,
         query: TextEdit::new(""),
         palette: None,
         settings_open: false,
         set_sec: Sec::Appearance,
         focus: false,
-        vault_menu: false,
         renaming: None,
         creating: None,
         prev_head: 0,
@@ -251,6 +265,16 @@ pub fn init() -> App {
         }
         app.persist_later();
     }
+    // Object stores (S3, Azure, Google Cloud Storage) gave way to the places of `sync/clouds.rs`.
+    // A setting for one of them turns the backup off, and says so once.
+    let sy = &mut app.persist.settings.sync;
+    if !crate::sync::clouds::PROVIDERS.iter().any(|p| p.id == sy.provider) {
+        sy.provider = "none".into();
+        sy.connected = false;
+        sy.cfg.retain(|id, _| crate::sync::clouds::PROVIDERS.iter().any(|p| p.id == id));
+        app.notice = Some(app.lang().t("backup.object_storage_gone").into());
+        app.persist_later();
+    }
     // The remote folder used to be one value for every notes folder. Each folder has its own now.
     for c in app.persist.settings.sync.cfg.values_mut() {
         c.remove("prefix");
@@ -268,6 +292,10 @@ pub fn init() -> App {
         }
     }
     let note = target.as_ref().and_then(|t| t.1.clone());
+    // The first run asks where the notes go, unless a folder or a note came with it.
+    if !app.persist.onboarded && target.is_none() {
+        app.setup = Some(Setup::Folder);
+    }
     let start = target.map(|t| t.0).or_else(|| app.persist.last.clone());
     if let Some(p) = start {
         if app.load_vault(&p).is_err() {
@@ -306,6 +334,15 @@ pub fn sample_path() -> PathBuf {
     fallback.unwrap_or(docs)
 }
 
+/// The sample folder, open, as the first run made it before the setup. For tests.
+#[cfg(test)]
+pub fn init_sample() -> App {
+    let mut p = store::load();
+    seed_sample(&mut p);
+    init()
+}
+
+#[cfg(test)]
 fn seed_sample(p: &mut Persist) {
     if p.seeded {
         return;
@@ -324,6 +361,7 @@ fn seed_sample(p: &mut Persist) {
         Session { tabs: tabs.clone(), active: Some(tabs[0].clone()), recent: tabs, expanded: vec!["Drafts".into(), "Journal".into()], ..Default::default() },
     );
     p.last = Some(path);
+    p.onboarded = true;
     let _ = store::save(p);
 }
 
@@ -451,6 +489,9 @@ impl App {
     /// Runs before each frame: writes due notes and settings, and picks up writer errors.
     pub fn poll(&mut self, t: f64, tx: &mut Tx) -> bool {
         self.now.set(t);
+        let mut shown = self.menu_shown;
+        crate::menus::refresh(self, &mut shown);
+        self.menu_shown = shown;
         let now = Instant::now();
         // Changes from other apps come first. A note with unsaved edits is still marked, so its
         // edits win over a change read at the same moment.
@@ -478,6 +519,14 @@ impl App {
         changed |= self.images.poll();
         changed |= self.diagrams.poll(self.images.cache.as_ref());
         changed |= self.poll_dictation(tx);
+        // "edited 2 min ago" in the status bar moves on by itself.
+        if self.active.is_some() && self.screen == Screen::Vault {
+            if t - self.edited_tick >= 30.0 {
+                self.edited_tick = t;
+                changed = true;
+            }
+            tx.wake_after(Duration::from_secs(30));
+        }
         if self.theme_changed.as_ref().is_some_and(|f| f.swap(false, std::sync::atomic::Ordering::SeqCst)) {
             changed |= crate::theme::reload_omarchy();
         }
@@ -774,11 +823,10 @@ impl App {
         self.screen = Screen::Vault;
         self.creating = None;
         self.query = TextEdit::new("");
-        self.left_panel = Panel::Files;
+        self.tag_filter.clear();
         self.focus = false;
         self.palette = None;
         self.settings_open = false;
-        self.vault_menu = false;
         self.renaming = None;
         self.ensure_edit();
         if self.mode == Mode::Source {
@@ -797,6 +845,10 @@ impl App {
             Ok(()) => {
                 if let Some(v) = &self.vault {
                     tx.set_title(format!("{} · Mark", v.name));
+                }
+                if self.setup.is_some() {
+                    self.setup = Some(Setup::Backup);
+                    self.sync_status = SyncStatus::Idle;
                 }
                 self.focus_editor(tx);
             }
@@ -831,7 +883,6 @@ impl App {
         self.screen = Screen::Welcome;
         self.palette = None;
         self.settings_open = false;
-        self.vault_menu = false;
         self.focus = false;
         self.renaming = None;
         self.persist.last = None;
@@ -845,7 +896,7 @@ impl App {
         let name = self.creating.as_ref().map_or("", |e| e.text.trim());
         let fallback = self.lang().t("ui.untitled_notebook");
         let name = md::clean_name(if name.is_empty() { fallback } else { name });
-        store::documents_dir().join(name)
+        self.new_parent.clone().unwrap_or_else(store::documents_dir).join(name)
     }
 
     pub fn create_vault(&mut self, tx: &mut Tx) {
@@ -962,7 +1013,6 @@ impl App {
         self.recent.truncate(30);
         self.palette = None;
         self.renaming = None;
-        self.vault_menu = false;
         self.prev_head = 0;
         if sel.is_some_and(|s| s.force_source) {
             self.mode = Mode::Source;
@@ -1165,6 +1215,27 @@ impl App {
     }
 
 
+    /// Ends the first-run setup and shows the notes.
+    pub fn finish_setup(&mut self, tx: &mut Tx) {
+        if self.sync.signing_in() {
+            self.cancel_sign_in();
+        }
+        self.setup = None;
+        self.persist.onboarded = true;
+        self.persist_later();
+        if self.vault.is_some() {
+            self.screen = Screen::Vault;
+            self.focus_editor(tx);
+        }
+    }
+
+    /// The View menu's Normal and Focus.
+    pub fn set_focus(&mut self, on: bool, tx: &mut Tx) {
+        if self.focus != on {
+            self.toggle_focus(tx);
+        }
+    }
+
     pub fn toggle_focus(&mut self, tx: &mut Tx) {
         if self.active.is_none() {
             return;
@@ -1251,13 +1322,11 @@ impl App {
 
     pub fn open_settings(&mut self) {
         self.settings_open = true;
-        self.vault_menu = false;
         self.palette = None;
     }
 
     pub fn open_search(&mut self, tx: &mut Tx) {
         self.persist.left_open = true;
-        self.left_panel = Panel::Search;
         self.focus = false;
         self.palette = None;
         self.settings_open = false;
@@ -1266,19 +1335,38 @@ impl App {
         tx.focus("search", false);
     }
 
+    /// How long ago the open note changed, in seconds, and when, in seconds since 1970: now
+    /// while it has edits to save, else its file's time.
+    pub fn active_edited(&self) -> Option<(f64, i64)> {
+        let a = self.active.as_deref()?;
+        let now = std::time::SystemTime::now();
+        let secs = |t: std::time::SystemTime| t.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+        if self.dirty.contains(a) {
+            return Some((0.0, secs(now)));
+        }
+        let path = self.vault.as_ref()?.path.join(a);
+        let t = std::fs::metadata(path).and_then(|m| m.modified()).ok()?;
+        Some((now.duration_since(t).map_or(0.0, |d| d.as_secs_f64()), secs(t)))
+    }
+
+    /// A tag in a note: the file tree shows the notes with that tag.
     pub fn search_tag(&mut self, tag: &str) {
         self.persist.left_open = true;
-        self.left_panel = Panel::Search;
-        self.query = TextEdit::new(format!("#{tag}"));
-        let n = self.query.text.len();
-        self.query.set_selection(n, n);
+        self.query = TextEdit::new("");
+        self.tag_filter = std::iter::once(tag.to_lowercase()).collect();
         self.focus = false;
         self.palette = None;
     }
 
+    /// A tag in the sidebar's list: adds it to the filter, or takes it out.
+    pub fn toggle_tag_filter(&mut self, tag: &str) {
+        if !self.tag_filter.remove(tag) {
+            self.tag_filter.insert(tag.to_string());
+        }
+    }
+
     pub fn open_palette(&mut self, mode: PalMode, tx: &mut Tx) {
         self.palette = Some(Palette { mode, q: TextEdit::new(""), idx: 0 });
-        self.vault_menu = false;
         self.settings_open = false;
         tx.focus("pal-input", false);
     }
@@ -1294,8 +1382,6 @@ impl App {
             self.close_palette(tx);
         } else if self.settings_open {
             self.settings_open = false;
-        } else if self.vault_menu {
-            self.vault_menu = false;
         } else if self.tree_menu.is_some() {
             self.tree_menu = None;
         } else if self.new_folder.is_some() {

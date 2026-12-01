@@ -173,7 +173,7 @@ mod tests {
         std::fs::write(other.join("a.md"), "# A").unwrap();
         std::fs::write(other.join("sub/b.MD"), "# B").unwrap();
         std::fs::write(other.join(".hidden.md"), "# H").unwrap();
-        let mut rt = Runtime::new(crate::app::init(), crate::ui::view, (1280.0, 800.0), Env { system_dark: false, scale: 1.0 });
+        let mut rt = Runtime::new(crate::app::init_sample(), crate::ui::view, (1280.0, 800.0), Env { system_dark: false, scale: 1.0 });
         rt.frame(1.0 / 60.0);
         rt.update(|s, tx| {
             s.persist.settings.language = "en".into();

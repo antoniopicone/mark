@@ -850,7 +850,7 @@ mod tests {
             std::env::set_var("XDG_CONFIG_HOME", dir.join("cfg"));
             std::env::set_var("XDG_DATA_HOME", dir.join("data"));
         }
-        let mut rt = Runtime::new(crate::app::init(), crate::ui::view, (1280.0, 800.0), Env { system_dark: false, scale: 1.0 });
+        let mut rt = Runtime::new(crate::app::init_sample(), crate::ui::view, (1280.0, 800.0), Env { system_dark: false, scale: 1.0 });
         rt.frame(1.0 / 60.0);
         rt.update(|s, tx| {
             s.mode = crate::app::Mode::Source;
@@ -888,7 +888,7 @@ mod tests {
             std::env::set_var("XDG_CONFIG_HOME", dir.join("cfg"));
             std::env::set_var("XDG_DATA_HOME", dir.join("data"));
         }
-        let mut rt = Runtime::new(crate::app::init(), crate::ui::view, (1280.0, 800.0), Env { system_dark: false, scale: 1.0 });
+        let mut rt = Runtime::new(crate::app::init_sample(), crate::ui::view, (1280.0, 800.0), Env { system_dark: false, scale: 1.0 });
         rt.update(|s, tx| {
             s.mode = crate::app::Mode::Source;
             let a = s.active.clone().unwrap();
