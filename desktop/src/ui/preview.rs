@@ -44,6 +44,8 @@ struct Rich {
     links: Vec<(std::ops::Range<usize>, String)>,
     /// Superscripts and subscripts, sized once the block's text size is known.
     scripts: Vec<crate::latex::Script>,
+    /// The spaces that pad inline code and tags. They show, and a copy leaves them out.
+    pads: Vec<std::ops::Range<usize>>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -166,6 +168,7 @@ impl Rich {
         let c = self.text.len();
         self.text.push(' ');
         let d = self.text.len();
+        self.pads.extend([a..b, c..d]);
         if space > 0.5 {
             self.spans.push(Span { mono: true, size: Some(space), bg: Some(bg), bg_pad: pad_y, ..Span::new(a, b) });
             self.spans.push(Span { mono: true, size: Some(space), bg: Some(bg), bg_pad: pad_y, ..Span::new(c, d) });
@@ -173,7 +176,7 @@ impl Rich {
         self.spans.push(Span { mono: true, size: Some(size), color, bg: Some(bg), bg_pad: pad_y, ..Span::new(b, c) });
     }
 
-    fn el(self, style: TextStyle, color: Color) -> El {
+    fn el(self, p: &Pal, style: TextStyle, color: Color) -> El {
         let mut spans = self.spans;
         spans.extend(script_spans(&self.scripts, style.size));
         let mut e = rich(if self.text.is_empty() { " ".to_string() } else { self.text }, spans).font(style).color(color).wrap().span_radius(4.0);
@@ -183,8 +186,17 @@ impl Rich {
         for (r, id) in self.links {
             e = e.link(Link::new(r, id));
         }
-        e.on_link(on_link)
+        for r in self.pads {
+            e = e.uncopied(r);
+        }
+        selectable(p, e.on_link(on_link))
     }
+}
+
+/// Text of the preview that a drag selects and Mod+C copies. The preview is one selection
+/// group, so a drag runs from one block into the next.
+fn selectable(p: &Pal, e: El) -> El {
+    e.selectable(true).selection_color(p.sel_editor)
 }
 
 fn on_link(s: &mut App, id: &str, tx: &mut Tx) {
@@ -227,7 +239,12 @@ pub fn preview(v: V) -> El {
     // Collapsed top margin left after the breadcrumb's 30 px bottom margin.
     let mut prev_mb: f32 = if v.focus() { 0.0 } else { 30.0 };
     let mut first = true;
-    let mut out = col().key("preview").w_full();
+    let mut out = col()
+        .key("preview")
+        .w_full()
+        .selection_group(true)
+        // The no-break spaces that keep short words together on a line copy as plain spaces.
+        .selection_copy(|sel| Some(sel.text().replace('\u{a0}', " ")));
     for b in doc.blocks() {
         let (mt, mb, el_) = match text_block_line(b) {
             // A block of text builds again only when it or its context changes: scrolling and
@@ -299,7 +316,7 @@ fn block(v: V, look: &Look, names: &md::Names, b: Block) -> (f32, f32, El) {
                 let spans = script_spans(&ln.scripts, size);
                 let shown = if ln.text.is_empty() { " ".to_string() } else { ln.text };
                 let t = if spans.is_empty() { text(shown) } else { rich(shown, spans) };
-                inner = inner.child(t.font(style).color(p.ink));
+                inner = inner.child(selectable(p, t.font(style).color(p.ink)));
             }
             let e = col().key(format!("pv-{line}")).w_full().radius(8.0).fill(p.code).scroll_x().items_center().child(inner);
             (em * 1.1, em * 1.2, e)
@@ -314,7 +331,7 @@ fn block(v: V, look: &Look, names: &md::Names, b: Block) -> (f32, f32, El) {
             let style = TextStyle::new(size, w).family(look.family).lh(size * lh).tracking(size * track);
             let mut r = Rich::default();
             r.inline(&t, Ctx::default(), p, look, names, None);
-            let e = r.el(style, p.ink).key(format!("pv-{line}")).w_full().role("heading").level(level as u32).label(t.clone());
+            let e = r.el(p, style, p.ink).copy_breaks(2, 2).key(format!("pv-{line}")).w_full().role("heading").level(level as u32).label(t.clone());
             let _ = index;
             (size * mt, size * mb, e)
         }
@@ -329,19 +346,32 @@ fn block(v: V, look: &Look, names: &md::Names, b: Block) -> (f32, f32, El) {
                 .pb(em * 0.1)
                 .pl(em * 1.1 + 2.0)
                 .border_sides([0.0, 0.0, 0.0, 2.0], p.mark)
-                .child(r.el(body.italic(), p.ink2).w_full());
+                .child(r.el(p, body.italic(), p.ink2).copy_breaks(2, 2).w_full());
             (em * 1.3, em * 1.3, e)
         }
         Block::List { line, items } => {
             let mut c = col().key(format!("pv-{line}")).w_full().role("list");
             let gap = em * 0.25;
             let text_base = look.baseline(em, em * look.lh, look.asc, look.desc);
+            let count = items.len();
             for (i, it) in items.into_iter().enumerate() {
+                let prefix = {
+                    let indent = " ".repeat(it.indent);
+                    if it.task {
+                        format!("{indent}- [{}] ", if it.done { 'x' } else { ' ' })
+                    } else if it.marker.as_bytes()[0].is_ascii_digit() {
+                        format!("{indent}{} ", it.marker)
+                    } else {
+                        format!("{indent}- ")
+                    }
+                };
+                // A blank line sets the list apart, and its items follow one another.
+                let breaks = (if i == 0 { 2 } else { 1 }, if i + 1 == count { 2 } else { 1 });
                 let mut r = Rich::default();
                 let base_color = if it.done { Some(p.mute) } else { None };
                 r.inline(&md::pretty(&it.text), Ctx::default(), p, look, names, base_color);
                 let n = r.text.len();
-                let mut te = r.el(body, p.ink).grow(1.0).shrink().min_w(0.0);
+                let mut te = r.el(p, body, p.ink).copy_prefix(prefix).copy_breaks(breaks.0, breaks.1).grow(1.0).shrink().min_w(0.0);
                 if it.done {
                     te = te.strike(0, n, Some(p.mark));
                 }
@@ -389,7 +419,7 @@ fn block(v: V, look: &Look, names: &md::Names, b: Block) -> (f32, f32, El) {
         Block::Para { line, text: t } => {
             let mut r = Rich::default();
             r.inline(&md::pretty(&t), Ctx::default(), p, look, names, None);
-            (0.0, em * 0.95, r.el(body, p.ink).key(format!("pv-{line}")).w_full())
+            (0.0, em * 0.95, r.el(p, body, p.ink).copy_breaks(2, 2).key(format!("pv-{line}")).w_full())
         }
     }
 }
@@ -444,7 +474,7 @@ fn table(v: V, look: &Look, names: &md::Names, line: usize, align: &[md::Align],
     let key = format!("pv-{line}");
     let avail = rune::memo::layout_with(&key, |r| r[2].floor()).unwrap_or(em * 0.6 * 72.0);
     let widths = auto_layout(&natural, &fit, avail);
-    let row_el = |key: String, cells: Vec<Rich>, style: TextStyle, color: Color, role: &'static str| {
+    let row_el = |key: String, cells: Vec<Rich>, style: TextStyle, color: Color, role: &'static str, breaks: (u8, u8)| {
         let mut r = row().key(key).role("row");
         for (j, c) in cells.into_iter().enumerate() {
             let a = match align[j] {
@@ -452,15 +482,16 @@ fn table(v: V, look: &Look, names: &md::Names, line: usize, align: &[md::Align],
                 md::Align::Center => rune::Align::Center,
                 md::Align::Right => rune::Align::End,
             };
-            r = r.child(col().key(format!("c{j}")).w(widths[j]).pl(pl(j)).pr(pr(j)).py(pad_y).role(role).child(c.el(style, color).align(a).w_full()));
+            r = r.child(col().key(format!("c{j}")).w(widths[j]).pl(pl(j)).pr(pr(j)).py(pad_y).role(role).child(c.el(p, style, color).copy_breaks(breaks.0, breaks.1).align(a).w_full()));
         }
         r
     };
     let rule = |key: String, color: Color| el().key(key).h(1.0).w_full().fill(color).a11y_hidden();
-    let mut t = col().key("table").role("table").w(widths.iter().sum()).child(row_el("head".into(), head, bold, p.ink, "columnheader")).child(rule("rule-head".into(), p.mark));
     let last = rows.len();
+    let head_breaks = (2, if last == 0 { 2 } else { 1 });
+    let mut t = col().key("table").role("table").w(widths.iter().sum()).child(row_el("head".into(), head, bold, p.ink, "columnheader", head_breaks)).child(rule("rule-head".into(), p.mark));
     for (i, cells) in rows.into_iter().enumerate() {
-        t = t.child(row_el(format!("r{i}"), cells, body, p.ink, "cell"));
+        t = t.child(row_el(format!("r{i}"), cells, body, p.ink, "cell", (1, if i + 1 == last { 2 } else { 1 })));
         if i + 1 < last {
             t = t.child(rule(format!("rule-{i}"), p.line));
         }
@@ -476,7 +507,8 @@ fn source_block(p: &Pal, look: &Look, lang: &str, t: String) -> El {
     let spans = crate::highlight::spans(p, &crate::highlight::tokens(lang, &t));
     let shown = if t.is_empty() { " ".into() } else { t };
     let code = if spans.is_empty() { text(shown) } else { rich(shown, spans) };
-    el().w_full().radius(8.0).fill(p.code).scroll_x().child(el().py(14.0).px(18.0).child(code.font(style).color(p.ink2)))
+    let code = selectable(p, code.font(style).color(p.ink2)).copy_breaks(2, 2);
+    el().w_full().radius(8.0).fill(p.code).scroll_x().child(el().py(14.0).px(18.0).child(code))
 }
 
 /// A Mermaid diagram at its own size, or narrower to fit the column. One that can't be drawn
@@ -591,7 +623,7 @@ fn tag_line(v: V, look: &Look, line: usize, t: &str) -> El {
                 .role("link")
                 .label(w.to_string())
                 .on_press(move |s: &mut App| s.search_tag(&tag))
-                .child(text(w).font(TextStyle::new(size, 400.0).family(look.mono).lh(ca + cd)).color(p.acc)),
+                .child(selectable(p, text(w).font(TextStyle::new(size, 400.0).family(look.mono).lh(ca + cd)).color(p.acc))),
         );
     }
     r
