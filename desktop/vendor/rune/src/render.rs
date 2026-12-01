@@ -608,6 +608,9 @@ impl Gpu {
         let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
         descriptor.backends = backends;
         descriptor.flags.remove(wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL);
+        // `WGPU_*` variables override the flags. A Vulkan driver without a conformance version (the
+        // Apple M5's) is hidden unless `WGPU_ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER=1`.
+        descriptor.flags = descriptor.flags.with_env();
         // An HWND's DXGI swapchain is opaque only; DirectComposition composites alpha on every GPU.
         descriptor.backend_options.dx12.presentation_system = wgpu::Dx12SwapchainKind::DxgiFromVisual;
         // FXC ships with Windows (d3dcompiler_47.dll in System32). wgpu's default looks for
