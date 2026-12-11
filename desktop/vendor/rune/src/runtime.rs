@@ -200,6 +200,8 @@ pub use touch_input::TouchPhase;
 mod scroll_touch;
 #[path = "runtime/scroll/bounce.rs"]
 mod scroll_bounce;
+#[path = "runtime/scroll/kinetic.rs"]
+mod scroll_kinetic;
 #[path = "runtime/motion/flights.rs"]
 mod flights;
 #[path = "runtime/paint/text_flights.rs"]

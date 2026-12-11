@@ -165,7 +165,7 @@ impl<S: 'static> Runtime<S> {
 
     pub(super) fn step_scroll(&mut self, dt: f32) -> bool {
         let slack_dt = std::mem::take(&mut self.slack_dt);
-        let mut moving = false;
+        let mut moving = self.step_kinetic(dt);
         for i in 0..self.nodes.len() {
             let Some(sp) = self.nodes[i].scroll else { continue };
             if self.subtree_exiting(i) { continue; }

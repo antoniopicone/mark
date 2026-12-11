@@ -25,6 +25,11 @@ pub(super) struct Bounce {
     at: Option<f64>,
 }
 
+impl Bounce {
+    /// The fingers hold a viewport past an end.
+    pub(super) fn pulling(&self) -> bool { self.pulling.is_some() }
+}
+
 /// How far the content shows past an end, for `raw` points of finger travel past it.
 fn resisted(raw: f64) -> f64 {
     raw * RESIST / (1.0 + raw.abs() * RESIST / REACH)
@@ -40,12 +45,13 @@ impl<S: 'static> Runtime<S> {
     /// A wheel delta of `d` offset points for viewport `id`. True when the bounce takes it,
     /// false when it scrolls as usual.
     pub(super) fn bounce_wheel(&mut self, id: NodeId, horizontal: bool, d: f64) -> bool {
-        if !cfg!(target_os = "macos") || !self.wheel_lock.phased() {
+        self.kinetic_sample(id, horizontal, d);
+        if !cfg!(any(target_os = "macos", target_os = "linux")) || !self.wheel_lock.phased() {
             return false;
         }
         let now = self.now_clock();
         let gesture = self.wheel_lock.gesture;
-        let momentum = self.wheel_lock.momentum();
+        let momentum = self.platform_momentum();
         let since = self.wheel_lock.bounce.at.replace(now).map(|at| now - at);
         if momentum && self.wheel_lock.bounce.spent == Some(gesture) {
             return true;

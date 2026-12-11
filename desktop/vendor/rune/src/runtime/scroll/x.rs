@@ -40,6 +40,8 @@ pub(super) struct WheelLock {
     phase: WheelPhase,
     /// Mark: the bounce at a viewport's ends (`bounce.rs`).
     pub(super) bounce: super::scroll_bounce::Bounce,
+    /// Mark: inertia after a trackpad scroll on Linux (`kinetic.rs`).
+    pub(super) kinetic: super::scroll_kinetic::Kinetic,
 }
 
 /// Who has the gesture `WheelLock::run_gesture`.
@@ -295,14 +297,24 @@ impl<S: 'static> Runtime<S> {
         let any_queued = self.wheel_queued(None);
         let active = self.wheel_lock.run_gesture == gesture && self.wheel_lock.owner != WheelOwner::Unpicked;
         self.wheel_lock.began(now, active, queued, any_queued);
-        if !self.wheel_lock.momentum() { self.bounce_catch(); }
+        self.kinetic_stop();
+        if !self.platform_momentum() { self.bounce_catch(); }
     }
 
     /// The platform ended a trackpad gesture (`TouchPhase::Ended` or `Cancelled`).
     pub fn wheel_ended(&mut self) {
         let now = self.now_clock();
-        if !self.wheel_lock.momentum() { self.bounce_release(); }
+        if !self.platform_momentum() {
+            if self.wheel_lock.bounce.pulling() { self.kinetic_stop(); } else { self.kinetic_release(); }
+            self.bounce_release();
+        }
         self.wheel_lock.ended_at(now);
+    }
+
+    /// Mark: the system sends this gesture as momentum. Only macOS does: elsewhere a swipe
+    /// that follows another at once is the fingers again.
+    pub(super) fn platform_momentum(&self) -> bool {
+        cfg!(target_os = "macos") && self.wheel_lock.momentum()
     }
 
     /// The window lost the pointer or focus: a gesture in progress won't report its end here.
