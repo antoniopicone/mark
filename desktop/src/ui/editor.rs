@@ -324,7 +324,14 @@ fn source(v: V) -> El {
     let doc = s.active_text();
     let style = ed_style(v);
     let edit = s.active.as_ref().and_then(|a| s.edits.get(a));
-    let caret = edit.map_or(0, |e| e.focus.min(doc.len()));
+    // What an input method is composing (dictation, a dead key) is not in the note yet. The
+    // text field above is see-through, so the mirror draws it, spliced in at the caret.
+    let composed = edit.filter(|e| e.preedit().is_some() && e.text == doc).map(|e| e.display());
+    let (doc, composing) = match &composed {
+        Some((text, range)) => (text.as_str(), *range),
+        None => (doc, None),
+    };
+    let caret = composing.map_or_else(|| edit.map_or(0, |e| e.focus.min(doc.len())), |(_, end)| end);
     let dim = if v.focus() && s.settings().dim_focus { Some(md::para_range(doc, caret)) } else { None };
 
     let mut mirror = col().key("hl").w_full().a11y_hidden();
@@ -337,7 +344,14 @@ fn source(v: V) -> El {
     let tables = info.tables();
     // A line of code takes its colours from its whole block, as a comment can span lines.
     let code_lines = info.code();
+    let mut start = 0;
     for (i, ln) in doc.split('\n').enumerate() {
+        // The part of this line that is being composed.
+        let marked = composing.and_then(|(a, b)| {
+            let (a, b) = (a.max(start), b.min(start + ln.len()));
+            (a < b).then(|| (a - start, b - start))
+        });
+        start += ln.len() + 1;
         let is_f = !math_fence && md::is_fence(ln);
         let in_code = is_f || fence;
         let is_mf = !in_code && md::is_math_fence(ln);
@@ -346,7 +360,7 @@ fn source(v: V) -> El {
         let opacity = dim.map(|(a, b)| if i < a || i > b { 0.28f32 } else { 1.0 });
         let table = tables.get(i).copied().flatten();
         let code_toks = code_lines.get(&i);
-        let version = (ln, code_toks, in_code, is_f, in_math, is_mf, single_math, table, opacity.map(f32::to_bits), &theme_id);
+        let version = (ln, code_toks, in_code, is_f, in_math, is_mf, single_math, table, opacity.map(f32::to_bits), marked, &theme_id);
         let names = &s.names;
         mirror = mirror.child(rune::memo(format!("ln-{i}"), version, || {
             let mut line_el;
@@ -356,7 +370,7 @@ fn source(v: V) -> El {
                     Some(toks) => crate::highlight::spans(p, toks),
                     None => Vec::new(),
                 };
-                line_el = rich(if ln.is_empty() { " ".to_string() } else { ln.to_string() }, spans).fill(p.code).color(p.ink2);
+                line_el = rich(if ln.is_empty() { " ".to_string() } else { ln.to_string() }, underlined(spans, marked, p.ink2)).fill(p.code).color(p.ink2);
             } else if in_math {
                 let mut spans = Vec::new();
                 if is_mf {
@@ -370,13 +384,13 @@ fn source(v: V) -> El {
                 } else {
                     hl_math_inner(p, ln, 0, None, &mut spans);
                 }
-                line_el = rich(if ln.is_empty() { " ".to_string() } else { ln.to_string() }, spans).fill(p.code).color(p.ink2);
+                line_el = rich(if ln.is_empty() { " ".to_string() } else { ln.to_string() }, underlined(spans, marked, p.ink2)).fill(p.code).color(p.ink2);
             } else {
                 let (spans, strikes) = match table {
                     Some(t) => hl_table(p, ln, t, names),
                     None => hl_line(p, ln, names),
                 };
-                line_el = rich(if ln.is_empty() { " ".to_string() } else { ln.to_string() }, spans).color(p.ink).span_radius(3.0);
+                line_el = rich(if ln.is_empty() { " ".to_string() } else { ln.to_string() }, underlined(spans, marked, p.ink)).color(p.ink).span_radius(3.0);
                 for (a, b, c) in strikes {
                     line_el = line_el.strike(a, b, Some(c));
                 }
@@ -413,6 +427,38 @@ fn source(v: V) -> El {
         .on_input_paste(|s: &mut App, content, tx| s.paste_content(content, tx))
         .on_input_key(on_editor_key);
     el().key("source").w_full().child(mirror).child(input)
+}
+
+/// `spans` with the composed bytes `marked` underlined. A span that crosses an end of them is
+/// cut there, so each part keeps its own style.
+fn underlined(spans: Vec<Span>, marked: Option<(usize, usize)>, color: Color) -> Vec<Span> {
+    let Some((a, b)) = marked else { return spans };
+    let (a, b) = (a as u32, b as u32);
+    let mut out = Vec::new();
+    // The composed bytes that no span styles.
+    let mut bare = a;
+    let mut sorted = spans;
+    sorted.sort_by_key(|s| s.start);
+    for span in sorted {
+        let cuts = [span.start, a.clamp(span.start, span.end), b.clamp(span.start, span.end), span.end];
+        for w in cuts.windows(2).filter(|w| w[0] < w[1]) {
+            let mut part = span.clone();
+            (part.start, part.end) = (w[0], w[1]);
+            if w[0] >= a && w[1] <= b {
+                if bare < w[0] {
+                    out.push(Span { underline: Some(color), ..Span::new(bare as usize, w[0] as usize) });
+                }
+                bare = bare.max(w[1]);
+                part.underline = Some(color);
+            }
+            out.push(part);
+        }
+    }
+    if bare < b {
+        out.push(Span { underline: Some(color), ..Span::new(bare as usize, b as usize) });
+    }
+    out.sort_by_key(|s| s.start);
+    out
 }
 
 /// Numbers the ordered list at the caret again. The caret stays after its item's marker.
@@ -835,7 +881,7 @@ fn empty_vault(v: V) -> El {
 
 #[cfg(test)]
 mod tests {
-    use rune::{Env, Key, KeyEvent, Mods, Runtime};
+    use rune::{Env, Ime, Key, KeyEvent, Mods, Runtime};
 
     /// Enter after an item of a numbered list moves the items under it down a number, and one
     /// undo takes the new item and the new numbers back.
@@ -910,6 +956,43 @@ mod tests {
         assert!((p1[1] - (p0[1] + p0[3])).abs() < 1.0, "ln-1 sits right under ln-0 on frame 1: p0={p0:?} p1={p1:?}");
         assert!(p2[1] >= p1[1] + p1[3] - 1.0, "ln-1 does not overlap ln-2: p1={p1:?} p2={p2:?}");
         assert!(p3[1] >= p2[1] + p2[3] - 1.0, "ln-2 does not overlap ln-3: p2={p2:?} p3={p3:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// What the input method composes shows in the mirror before it is in the note.
+    #[test]
+    fn composition_shows_before_it_is_committed() {
+        let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("mark-preedit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        // SAFETY: the ENV lock keeps other tests that read these variables out.
+        unsafe {
+            std::env::set_var("HOME", &dir);
+            std::env::set_var("XDG_CONFIG_HOME", dir.join("cfg"));
+            std::env::set_var("XDG_DATA_HOME", dir.join("data"));
+        }
+        let mut rt = Runtime::new(crate::app::init_sample(), crate::ui::view, (1280.0, 800.0), Env { system_dark: false, scale: 1.0 });
+        rt.update(|s, tx| {
+            s.mode = crate::app::Mode::Source;
+            let a = s.active.clone().unwrap();
+            s.set_text(&a, "one\n**two** end".into());
+            let at = "one\n**two** ".len();
+            s.cur_edit().set_selection(at, at);
+            s.focus_editor(tx);
+        });
+        for _ in 0..5 {
+            rt.frame(1.0 / 60.0);
+        }
+        let line = |rt: &Runtime<crate::app::App>| rt.elements().into_iter().find(|e| e.key.as_deref() == Some("ln-1")).and_then(|e| e.text);
+        rt.ime(Ime::Preedit("città ".into(), None));
+        rt.frame(1.0 / 60.0);
+        assert_eq!(line(&rt).as_deref(), Some("**two** città end"));
+        rt.update(|s, _| assert_eq!(s.active_text(), "one\n**two** end", "the note waits for the commit"));
+        rt.ime(Ime::Preedit(String::new(), None));
+        rt.ime(Ime::Commit("città ".into()));
+        rt.frame(1.0 / 60.0);
+        assert_eq!(line(&rt).as_deref(), Some("**two** città end"));
+        rt.update(|s, _| assert_eq!(s.active_text(), "one\n**two** città end"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
