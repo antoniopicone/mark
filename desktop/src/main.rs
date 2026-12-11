@@ -370,8 +370,9 @@ mod i18n_and_latex_tests {
     }
 }
 
-/// Rune's bounce (`vendor/rune/src/runtime/scroll/bounce.rs`), driven as macOS drives it.
-#[cfg(all(test, target_os = "macos"))]
+/// Rune's bounce (`vendor/rune/src/runtime/scroll/bounce.rs`) and, on Linux, its inertia
+/// (`kinetic.rs`).
+#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
 mod bounce_tests {
     use rune::{Cx, El, Env, GesturePhase, Runtime, ScrollSpec, WheelEvent, col, el};
 
@@ -426,14 +427,72 @@ mod bounce_tests {
         assert!(pad.top() > 0.0);
         pad.send(GesturePhase::Ended, 0.0);
         // The momentum of the lifted fingers doesn't fight the spring.
-        pad.send(GesturePhase::Began, 0.0);
-        for _ in 0..5 {
-            pad.send(GesturePhase::Moved, 30.0);
+        if cfg!(target_os = "macos") {
+            pad.send(GesturePhase::Began, 0.0);
+            for _ in 0..5 {
+                pad.send(GesturePhase::Moved, 30.0);
+            }
         }
         pad.run(90);
         assert!(pad.top().abs() < 0.5, "{}", pad.top());
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_swipe_coasts_after_the_fingers_lift() {
+        let mut pad = Pad::new();
+        pad.send(GesturePhase::Began, 0.0);
+        for _ in 0..5 {
+            pad.send(GesturePhase::Moved, -20.0);
+        }
+        let lifted = pad.top();
+        pad.send(GesturePhase::Ended, 0.0);
+        pad.run(150);
+        assert!(pad.top() < lifted - 25.0, "it carries on: {lifted} -> {}", pad.top());
+        let rest = pad.top();
+        pad.run(10);
+        assert_eq!(pad.top(), rest, "and stops");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn fingers_that_rest_before_lifting_throw_nothing() {
+        let mut pad = Pad::new();
+        pad.send(GesturePhase::Began, 0.0);
+        for _ in 0..5 {
+            pad.send(GesturePhase::Moved, -20.0);
+        }
+        pad.run(30);
+        let lifted = pad.top();
+        pad.send(GesturePhase::Ended, 0.0);
+        pad.run(60);
+        assert_eq!(pad.top(), lifted);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_swipe_into_the_end_bounces_and_returns() {
+        let mut pad = Pad::new();
+        pad.send(GesturePhase::Began, 0.0);
+        pad.send(GesturePhase::Moved, -100.0);
+        pad.send(GesturePhase::Ended, 0.0);
+        pad.run(150);
+        pad.send(GesturePhase::Began, 0.0);
+        for _ in 0..3 {
+            pad.send(GesturePhase::Moved, 25.0);
+        }
+        // Back to near the top, then thrown past it.
+        let mut furthest = pad.top();
+        pad.send(GesturePhase::Ended, 0.0);
+        for _ in 0..150 {
+            pad.run(1);
+            furthest = furthest.max(pad.top());
+        }
+        assert!(furthest > 5.0, "past the top: {furthest}");
+        assert!(pad.top().abs() < 0.5, "and back: {}", pad.top());
+    }
+
+    #[cfg(target_os = "macos")]
     #[test]
     fn momentum_bounces_off_the_end() {
         let mut pad = Pad::new();

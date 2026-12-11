@@ -12,7 +12,7 @@ impl<S: 'static> Runtime<S> {
     /// cut short whatever the press started (a tapped slider's knob mid-spring).
     pub(super) fn move_pointer(&mut self, x: f32, y: f32, drag_move: bool) {
         let moved = self.pointer != Some((x, y));
-        if moved { self.hover_paused = false; self.release_hover_hold(); }
+        if moved { self.hover_paused = false; self.release_hover_hold(); self.kinetic_pointer(x, y); }
         self.pointer = Some((x, y));
         if self.in_viewport(x, y) { self.set_left(false); }
         for &(id, rect) in &self.hits {
@@ -186,6 +186,7 @@ impl<S: 'static> Runtime<S> {
     }
 
     pub fn pointer_down(&mut self, x: f32, y: f32) {
+        self.kinetic_stop();
         if self.press.held().is_some_and(|h| h.button != crate::PointerButton::Primary) {
             self.pointer = Some((x, y));
             return;

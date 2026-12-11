@@ -429,6 +429,10 @@ impl<S: 'static> Host<S> {
                 #[cfg(feature = "frame-profile")]
                 crate::frame::live_log::wheel(dy);
                 let precise = matches!(delta, winit::event::MouseScrollDelta::PixelDelta(_));
+                // Mark: on Linux the content moves under the fingers as far as in a browser:
+                // 6.875 points for each Wayland unit, where winit gives 5.3.
+                let gain = if cfg!(target_os = "linux") && precise && !self.mods.control_key() { 6.875 / 5.3 } else { 1.0 };
+                let (dx, dy) = (dx * gain, dy * gain);
                 let phase = gesture_phase(phase);
                 match rt.pointer() {
                     // Off macOS a trackpad pinch is a Ctrl + wheel.
