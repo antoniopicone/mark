@@ -1,31 +1,53 @@
-# Builds the desktop app for Linux, macOS and Windows when a version tag is pushed, and attaches
-# the archives to the GitHub release of that tag.
+# Builds and publishes macOS and Linux arm64 releases for version tags on main.
 name: Release
 
 on:
   push:
     tags: ["v*"]
-  workflow_dispatch:
-    inputs:
-      tag:
-        description: "The tag to build, such as v0.1.0"
-        required: true
 
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  desktop:
+  validate:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check tag format and main history
+        env:
+          TAG: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+        run: |
+          if [[ ! "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "Tag must use the vX.Y.Z format: $TAG" >&2
+            exit 1
+          fi
+          git fetch origin main
+          if ! git merge-base --is-ancestor "$SHA" origin/main; then
+            echo "Tag $TAG does not point to a commit on main" >&2
+            exit 1
+          fi
+
+  build:
+    needs: validate
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-24.04
           - os: macos-15
-          - os: windows-2022
+            platform: macos-arm64
+          - os: ubuntu-24.04-arm
+            platform: linux-aarch64
     runs-on: ${{ matrix.os }}
     env:
-      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+      TAG: ${{ github.ref_name }}
     defaults:
       run:
         shell: bash
@@ -33,7 +55,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.inputs.tag || github.ref }}
+          ref: ${{ github.sha }}
 
       - name: Install Linux build packages
         if: runner.os == 'Linux'
@@ -51,13 +73,12 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           V="${TAG#v}"
-          D="mark-$V-linux-x86_64"
+          D="mark-$V-linux-aarch64"
           mkdir -p "$D/icons"
           cp target/release/mark packaging/mark.desktop packaging/linux/install.sh "$D/"
           cp packaging/mark.svg packaging/mark-16.svg "$D/icons/"
           cp ../LICENSE "$D/"
-          tar czf "../$D.tar.gz" "$D"
-          echo "ASSET=$D.tar.gz" >> "$GITHUB_ENV"
+          tar czf "$RUNNER_TEMP/mark-$V-linux-aarch64.tar.gz" "$D"
 
       - name: Pack for macOS
         if: runner.os == 'macOS'
@@ -70,25 +91,40 @@ jobs:
           sed "s/@VERSION@/$V/g" packaging/macos/Info.plist > "$A/Contents/Info.plist"
           # An ad-hoc signature, so the app runs on Apple silicon. It is not notarized.
           codesign --force --deep --sign - "$A"
-          ditto -c -k --keepParent "$A" "../mark-$V-macos-arm64.zip"
-          echo "ASSET=mark-$V-macos-arm64.zip" >> "$GITHUB_ENV"
+          ditto -c -k --keepParent "$A" "$RUNNER_TEMP/mark-$V-macos-arm64.zip"
 
-      - name: Pack for Windows
-        if: runner.os == 'Windows'
-        run: |
-          V="${TAG#v}"
-          D="mark-$V-windows-x86_64"
-          mkdir -p "$D"
-          cp target/release/mark.exe "$D/"
-          cp ../LICENSE "$D/LICENSE.txt"
-          7z a "../$D.zip" "$D" > /dev/null
-          echo "ASSET=$D.zip" >> "$GITHUB_ENV"
+      - name: Upload release asset
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.platform }}
+          path: ${{ runner.temp }}/mark-*
+          if-no-files-found: error
+          retention-days: 1
 
-      - name: Attach to the release
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Download release assets
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Create or update GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
         run: |
-          gh release view "$TAG" > /dev/null 2>&1 \
-            || gh release create "$TAG" --title "Mark ${TAG#v}" --notes-file ../.github/release-notes.md --verify-tag \
-            || true
-          gh release upload "$TAG" "../$ASSET" --clobber
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" \
+              --title "Mark ${TAG#v}" \
+              --notes-file .github/release-notes.md \
+              --verify-tag
+          fi
+          gh release upload "$TAG" release-assets/* --clobber
