@@ -359,6 +359,10 @@ pub fn init_test() -> App {
     std::fs::write(dir.join("Note.md"), "# Note\n").unwrap();
     let mut app = init();
     let _ = app.load_vault(&dir);
+    app.setup = None;
+    app.active = Some("Note.md".into());
+    app.tabs.push("Note.md".into());
+    app.ensure_edit();
     app
 }
 
