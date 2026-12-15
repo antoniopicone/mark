@@ -4,6 +4,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod app;
+mod cleanup;
 mod cli;
 mod commands;
 mod dictation;
@@ -12,6 +13,8 @@ mod format;
 mod html2md;
 mod i18n;
 mod images;
+mod import_notes;
+mod keychain;
 mod keys;
 mod latex;
 mod lock;
@@ -24,7 +27,6 @@ mod mermaid;
 mod open;
 mod highlight;
 mod pins;
-mod sample;
 mod store;
 mod sync;
 mod theme;
@@ -127,7 +129,7 @@ pub(crate) mod scroll_tests {
             std::env::set_var("XDG_CONFIG_HOME", dir.join("cfg"));
             std::env::set_var("XDG_DATA_HOME", dir.join("data"));
         }
-        let mut s = crate::app::init_sample();
+        let mut s = crate::app::init_test();
         s.settings_open = true;
         s.set_sec = crate::app::Sec::Mcp;
         s.persist.settings.mcp.enabled = true;
@@ -163,7 +165,7 @@ mod theme_choice_tests {
             std::env::set_var("XDG_CONFIG_HOME", dir.join("cfg"));
             std::env::set_var("XDG_DATA_HOME", dir.join("data"));
         }
-        let mut s = crate::app::init_sample();
+        let mut s = crate::app::init_test();
         assert_eq!((s.theme_id(false), s.theme_id(true)), ("paper".to_string(), "ink".to_string()));
         s.persist.settings.light_theme = Some("gruvbox-light".into());
         s.persist.settings.dark_theme = Some("nord".into());
@@ -193,7 +195,7 @@ mod toolbar_tests {
             std::env::set_var("XDG_CONFIG_HOME", dir.join("cfg"));
             std::env::set_var("XDG_DATA_HOME", dir.join("data"));
         }
-        let mut rt = Runtime::new(crate::app::init_sample(), crate::ui::view, (1280.0, 800.0), Env { system_dark: false, scale: 1.0 });
+        let mut rt = Runtime::new(crate::app::init_test(), crate::ui::view, (1280.0, 800.0), Env { system_dark: false, scale: 1.0 });
         rt.frame(1.0 / 60.0);
         let mut out = String::new();
         rt.update(|s, tx| {
@@ -229,7 +231,7 @@ mod lock_tests {
             std::env::set_var("XDG_CONFIG_HOME", dir.join("cfg"));
             std::env::set_var("XDG_DATA_HOME", dir.join("data"));
         }
-        let mut rt = Runtime::new(crate::app::init_sample(), crate::ui::view, (1280.0, 800.0), Env { system_dark: false, scale: 1.0 });
+        let mut rt = Runtime::new(crate::app::init_test(), crate::ui::view, (1280.0, 800.0), Env { system_dark: false, scale: 1.0 });
         rt.frame(1.0 / 60.0);
         let set = |s: &mut crate::app::App, key: &str, v: &str| s.field(key, String::new).replace_text(v.to_string());
         rt.update(|s, tx| {
@@ -287,7 +289,7 @@ mod dictation_tests {
             std::env::set_var("XDG_CONFIG_HOME", dir.join("cfg"));
             std::env::set_var("XDG_DATA_HOME", dir.join("data"));
         }
-        let mut rt = Runtime::new(crate::app::init_sample(), crate::ui::view, (1280.0, 800.0), Env { system_dark: false, scale: 1.0 });
+        let mut rt = Runtime::new(crate::app::init_test(), crate::ui::view, (1280.0, 800.0), Env { system_dark: false, scale: 1.0 });
         rt.update(|s, _| s.mode = crate::app::Mode::Source);
         for _ in 0..3 {
             rt.frame(1.0 / 60.0);
@@ -343,7 +345,7 @@ mod i18n_and_latex_tests {
             std::env::set_var("XDG_CONFIG_HOME", dir.join("cfg"));
             std::env::set_var("XDG_DATA_HOME", dir.join("data"));
         }
-        let mut rt = Runtime::new(crate::app::init_sample(), crate::ui::view, (1280.0, 800.0), Env { system_dark: false, scale: 1.0 });
+        let mut rt = Runtime::new(crate::app::init_test(), crate::ui::view, (1280.0, 800.0), Env { system_dark: false, scale: 1.0 });
         rt.update(|s, _tx| {
             s.persist.settings.language = "it".into();
             assert_eq!(s.lang(), crate::i18n::Lang::It);
@@ -502,7 +504,7 @@ mod preview_selection_tests {
             std::env::set_var("XDG_CONFIG_HOME", dir.join("cfg"));
             std::env::set_var("XDG_DATA_HOME", dir.join("data"));
         }
-        let mut rt = Runtime::new(crate::app::init_sample(), crate::ui::view, (1280.0, 1000.0), Env { system_dark: false, scale: 1.0 });
+        let mut rt = Runtime::new(crate::app::init_test(), crate::ui::view, (1280.0, 1000.0), Env { system_dark: false, scale: 1.0 });
         rt.frame(1.0 / 60.0);
         rt.update(|s, _| {
             let a = s.active.clone().unwrap();
@@ -620,7 +622,6 @@ mod setup_and_sidebar_tests {
         frames(&mut rt);
         assert_eq!(rt.state.setup, Some(Setup::Folder));
         assert!(rt.find("setup-create").is_some() && rt.find("setup-open").is_some());
-        assert!(!dir.join("Documents/Field Notes").exists(), "no sample folder unless asked");
         let (x, y) = rt.find("setup-create").unwrap();
         rt.pointer_move(x, y);
         rt.pointer_down(x, y);
@@ -659,7 +660,7 @@ mod setup_and_sidebar_tests {
         std::fs::write(notes.join("Work/Plan.md"), "#work #urgent").unwrap();
         std::fs::write(notes.join("Work/Later.md"), "#work").unwrap();
         std::fs::write(notes.join("Home.md"), "#home").unwrap();
-        let mut rt = Runtime::new(crate::app::init_sample(), crate::ui::view, (1100.0, 800.0), Env { system_dark: false, scale: 1.0 });
+        let mut rt = Runtime::new(crate::app::init_test(), crate::ui::view, (1100.0, 800.0), Env { system_dark: false, scale: 1.0 });
         rt.update(move |s, tx| s.open_vault(notes, tx));
         frames(&mut rt);
         assert!(rt.find("search").is_some(), "the search field is on top");

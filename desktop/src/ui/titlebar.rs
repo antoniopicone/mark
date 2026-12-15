@@ -1,6 +1,6 @@
 //! The vault window's top band: window dots, sidebar toggle, tabs and view toggles.
 
-use rune::{Color, El, PointerButton, el, icon, row, text};
+use rune::{Color, El, Key, KeyEvent, PointerButton, TextEdit, Tx, el, icon, row, text, text_input};
 
 use super::V;
 use super::widgets::{CLOSE, CODE, EYE, FOCUS, PLUS, SIDEBAR_LEFT, SIDEBAR_RIGHT, dots, icon_button, label};
@@ -99,13 +99,19 @@ fn update_button(v: V, version: &str) -> El {
 fn tab(v: V, path: &str) -> El {
     let p = v.p;
     let on = v.s.active.as_deref() == Some(path);
+    let renaming = on.then(|| v.s.renaming.as_ref()).flatten();
     let open_path = path.to_string();
     let close_path = path.to_string();
+    let mid_path = path.to_string();
     let key = format!("tab:{path}");
+    let tab_w = match renaming {
+        Some(edit) => ((edit.text.chars().count() as f32 + 4.0) * 8.0 + 54.0).clamp(190.0, 320.0),
+        None => 190.0,
+    };
     let mut t = row()
         .key(key)
         .h(38.0)
-        .w(190.0)
+        .w(tab_w)
         .shrink()
         .min_w(72.0)
         .pl(14.0)
@@ -117,7 +123,7 @@ fn tab(v: V, path: &str) -> El {
         .hover_group()
         .role("tab")
         .label(md::base(path).to_string())
-        .help(path.to_string())
+        .help(if on { v.lang().t("ui.rename_note").to_string() } else { path.to_string() })
         .pointer_buttons([PointerButton::Primary, PointerButton::Middle])
         .no_window_drag()
         .on_press_tx(move |s: &mut App, tx| {
@@ -129,7 +135,69 @@ fn tab(v: V, path: &str) -> El {
         });
     // Every tab has a 1 px border that takes room, transparent unless active, as in CSS.
     t = t.border_sides([1.0, 1.0, 0.0, 1.0], if on { p.line } else { Color::TRANSPARENT }).border_layout();
-    let name = text(md::base(path)).font(sans(13.0, 400.0)).color(if on { p.ink } else { p.mute }).group_color(p.ink).truncate().grow(1.0).shrink().min_w(0.0);
+    let name_style = sans(13.0, 400.0);
+    let name = if let Some(edit) = renaming {
+        row()
+            .key("rename-row")
+            .grow(1.0)
+            .shrink()
+            .min_w(0.0)
+            .center_y()
+            .child(
+                el().key("rename-box").grow(1.0).shrink().min_w(0.0).px(5.0).py(2.0).mx(-5.0).radius(5.0).fill(p.soft).child(
+                    text_input(edit, name_style)
+                        .key("rename")
+                        .single_line()
+                        .w_full()
+                        .color(p.ink)
+                        .caret(p.ink, p.sel)
+                        .on_edit(|s: &mut App| s.renaming.get_or_insert_with(|| TextEdit::new("")))
+                        .on_submit(|s: &mut App, tx| s.commit_rename(tx))
+                        .on_input_key(|s: &mut App, ev: &KeyEvent, tx: &mut Tx| {
+                            if ev.key == Key::Escape {
+                                s.cancel_rename(tx);
+                                return true;
+                            }
+                            false
+                        })
+                        .on_window_focus(|_s: &mut App, _f, _tx| {}),
+                ),
+            )
+            .child(label(".md", name_style, p.mark).ml(5.0))
+    } else if on {
+        row()
+            .key("tab-rename")
+            .grow(1.0)
+            .shrink()
+            .min_w(0.0)
+            .center_y()
+            .px(5.0)
+            .py(2.0)
+            .mx(-5.0)
+            .radius(5.0)
+            .cursor(rune::Cursor::Text)
+            .role("button")
+            .label(v.lang().t("ui.rename_note"))
+            .pointer_buttons([PointerButton::Primary, PointerButton::Middle])
+            .on_press_tx(move |s: &mut App, tx| {
+                if tx.button() == PointerButton::Middle {
+                    s.close_tab(&mid_path);
+                } else {
+                    s.start_rename(tx);
+                }
+            })
+            .child(
+                el().key("tab-rename-bg")
+                    .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                    .radius(5.0)
+                    .fill(p.hover)
+                    .group_opacity(0.0, 1.0),
+            )
+            .child(text(md::base(path)).font(name_style).color(p.ink).truncate().shrink().min_w(0.0))
+            .child(label(".md", name_style, p.mark).group_opacity(0.0, 1.0))
+    } else {
+        text(md::base(path)).font(name_style).color(p.mute).group_color(p.ink).truncate().grow(1.0).shrink().min_w(0.0)
+    };
     let close_lbl = v.lang().t("ui.close");
     let close = row()
         .key("x")

@@ -4,7 +4,7 @@ use rune::{Color, El, ScrollSpec, Tx, col, el, icon, row, text};
 
 use super::V;
 use super::widgets::{CLOSE_THIN, label, outline_button, seg, settings_seg, switch};
-use super::{settings_mcp, settings_sync};
+use super::{settings_import, settings_mcp, settings_sync};
 use crate::app::{App, SECS, Sec};
 use crate::keys::{k, mod_click_lang};
 use crate::theme::{self, EDITOR_FONTS, mono, sans};
@@ -21,7 +21,7 @@ pub fn settings(v: V) -> El {
         .py(18.0)
         .px(10.0)
         .fill(p.side)
-        .child(text(l.t("ui.settings")).font(mono(11.0, 400.0)).color(p.mute).px(10.0).pb(10.0));
+        .child(text(l.t("ui.settings")).font(sans(17.0, 600.0)).color(p.ink).px(10.0).pb(10.0));
     for (id, key_lbl) in SECS {
         let on = s.set_sec == id;
         let lbl = l.section_label(id);
@@ -72,6 +72,7 @@ pub fn settings(v: V) -> El {
         Sec::Appearance => appearance(v),
         Sec::Editor => editor(v),
         Sec::Files => files(v),
+        Sec::Import => settings_import::import(v),
         Sec::Sync => settings_sync::sync(v),
         Sec::Mcp => settings_mcp::mcp(v),
         Sec::Keys => keys(v),
@@ -510,16 +511,11 @@ fn files(v: V) -> El {
                 s.settings_mut().update_links = !u;
             }),
         ))
-        .child(row_(
-            v,
-            "sample",
-            l.t("ui.sample_notes"),
-            Some(l.t("ui.put_field_notes_back_the_way_it_started")),
-            outline_button(p, "restore", l.t("ui.restore"), 30.0, |s, tx| s.reset_sample(tx)),
-        ))
-        .child(updates(v))
+        // Temporarily disabled update check in Settings:
+        // .child(updates(v))
 }
 
+/* Temporarily commented out update check in Settings.
 /// The update check: the version, "Check now" and the switch.
 fn updates(v: V) -> El {
     let p = v.p;
@@ -551,6 +547,7 @@ fn updates(v: V) -> El {
         }));
     row_(v, "updates", chk_lbl, Some(&desc), control)
 }
+*/
 
 fn keys(v: V) -> El {
     let p = v.p;

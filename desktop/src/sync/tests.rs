@@ -350,7 +350,7 @@ fn two_apps_sync_through_nextcloud() {
         for (p, t) in notes {
             std::fs::write(root.join(p), t).unwrap();
         }
-        let mut rt = Runtime::new(crate::app::init_sample(), crate::ui::view, (1280.0, 800.0), Env { system_dark: false, scale: 1.0 });
+        let mut rt = Runtime::new(crate::app::init_test(), crate::ui::view, (1280.0, 800.0), Env { system_dark: false, scale: 1.0 });
         rt.poll = Some(|s: &mut crate::app::App, t, tx| s.poll(t, tx));
         let remote = nextcloud(&url, "apppass", false);
         rt.update(move |s, tx| {

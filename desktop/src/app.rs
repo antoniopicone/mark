@@ -46,15 +46,17 @@ pub enum Sec {
     Appearance,
     Editor,
     Files,
+    Import,
     Sync,
     Mcp,
     Keys,
 }
 
-pub const SECS: [(Sec, &str); 6] = [
+pub const SECS: [(Sec, &str); 7] = [
     (Sec::Appearance, "Appearance"),
     (Sec::Editor, "Editor"),
     (Sec::Files, "Files & links"),
+    (Sec::Import, "Import notes"),
     (Sec::Sync, "Sync & backup"),
     (Sec::Mcp, "MCP"),
     (Sec::Keys, "Shortcuts"),
@@ -169,8 +171,28 @@ pub struct App {
     pub unlocked: HashMap<String, Unlocked>,
     /// The "Lock this note" dialog is open, with this error, or an empty string for none.
     pub lock_dialog: Option<String>,
+    /// Target paths for the lock dialog (empty means the active note).
+    pub lock_targets: Vec<String>,
+    /// The "Remove protection" dialog is open, with this error, or an empty string for none.
+    pub unprotect_dialog: Option<String>,
+    /// Target paths for the remove-protection dialog.
+    pub unprotect_targets: Vec<String>,
     /// Why the last unlock failed.
     pub unlock_error: Option<String>,
+    /// Background Touch ID / Keychain post-quantum unlock job.
+    pub(crate) bio_unlock: Option<crate::sync::app::Job<(String, String, crate::lock::Key)>>,
+    /// Background Touch ID / Keychain post-quantum unprotect job.
+    pub(crate) bio_unprotect: Option<crate::sync::app::Job<Vec<(String, String)>>>,
+    /// Import notes state (Apple Notes importer).
+    pub import: crate::import_notes::ImportState,
+    /// Notes multi-selected in the sidebar (via Cmd+Click, Shift+Click, or Cleanup).
+    pub selected_notes: BTreeSet<String>,
+    /// Anchor note for Shift+Click contiguous range selection in the sidebar.
+    pub selection_anchor: Option<String>,
+    /// Cleanup modal report when open.
+    pub cleanup_modal: Option<crate::cleanup::CleanupReport>,
+    /// Confirmation modal before moving one or more notes to the trash.
+    pub confirm_delete: Option<Vec<String>>,
 }
 
 /// A locked note while it is open.
@@ -182,7 +204,7 @@ pub struct Unlocked {
 pub fn init() -> App {
     let mut persist = store::load();
     let writer = Writer::start(None);
-    // Mark versions before the setup had a folder open, or the sample, from their first run.
+    // Mark versions before the setup had a folder open from their first run.
     if !persist.onboarded && (persist.seeded || persist.last.is_some() || !persist.vaults.is_empty()) {
         persist.onboarded = true;
     }
@@ -250,7 +272,17 @@ pub fn init() -> App {
         drop_over: false,
         unlocked: HashMap::new(),
         lock_dialog: None,
+        lock_targets: Vec::new(),
+        unprotect_dialog: None,
+        unprotect_targets: Vec::new(),
         unlock_error: None,
+        bio_unlock: None,
+        bio_unprotect: None,
+        import: Default::default(),
+        selected_notes: BTreeSet::new(),
+        selection_anchor: None,
+        cleanup_modal: None,
+        confirm_delete: None,
     };
     crate::theme::reload_omarchy();
     crate::update::clean_up();
@@ -319,50 +351,15 @@ pub fn init() -> App {
     app
 }
 
-/// The sample folder: `~/Documents/Field Notes`, as the design has it. If a folder with that
-/// name already exists and is not Mark's sample, the sample goes to Mark's data folder.
-pub fn sample_path() -> PathBuf {
-    let docs = store::documents_dir().join(crate::sample::NAME);
-    let fallback = store::dirs().map(|d| d.data().join(crate::sample::NAME));
-    let p = store::load();
-    if let Some(known) = p.vaults.iter().find(|v| v.name == crate::sample::NAME && (v.path == docs || Some(&v.path) == fallback.as_ref())) {
-        return known.path.clone();
-    }
-    if !docs.exists() {
-        return docs;
-    }
-    fallback.unwrap_or(docs)
-}
-
-/// The sample folder, open, as the first run made it before the setup. For tests.
+/// A minimal vault with a single note, for tests.
 #[cfg(test)]
-pub fn init_sample() -> App {
-    let mut p = store::load();
-    seed_sample(&mut p);
-    init()
-}
-
-#[cfg(test)]
-fn seed_sample(p: &mut Persist) {
-    if p.seeded {
-        return;
-    }
-    let path = sample_path();
-    if !path.exists() && vault::write_sample(&path).is_err() {
-        return;
-    }
-    p.seeded = true;
-    if !p.vaults.iter().any(|v| v.path == path) {
-        p.vaults.push(VaultRef { name: crate::sample::NAME.into(), path: path.clone() });
-    }
-    let tabs: Vec<String> = crate::sample::TABS.iter().map(|s| s.to_string()).collect();
-    p.sessions.insert(
-        path.to_string_lossy().into_owned(),
-        Session { tabs: tabs.clone(), active: Some(tabs[0].clone()), recent: tabs, expanded: vec!["Drafts".into(), "Journal".into()], ..Default::default() },
-    );
-    p.last = Some(path);
-    p.onboarded = true;
-    let _ = store::save(p);
+pub fn init_test() -> App {
+    let dir = std::env::temp_dir().join(format!("mark-test-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("Note.md"), "# Note\n").unwrap();
+    let mut app = init();
+    let _ = app.load_vault(&dir);
+    app
 }
 
 impl App {
@@ -441,7 +438,7 @@ impl App {
         self.mark_dirty(rel);
     }
 
-    fn rebuild_names(&mut self) {
+    pub(crate) fn rebuild_names(&mut self) {
         self.names = Names::build(self.files());
         self.names_gen += 1;
         self.files_gen += 1;
@@ -516,6 +513,9 @@ impl App {
         changed |= self.check_link_click(tx);
         changed |= self.poll_sync(t, tx);
         changed |= self.poll_update(t, tx);
+        changed |= self.poll_import();
+        changed |= self.poll_bio_unlock(tx);
+        changed |= self.poll_bio_unprotect(tx);
         changed |= self.images.poll();
         changed |= self.diagrams.poll(self.images.cache.as_ref());
         changed |= self.poll_dictation(tx);
@@ -828,6 +828,14 @@ impl App {
         self.palette = None;
         self.settings_open = false;
         self.renaming = None;
+        self.selected_notes.clear();
+        self.selection_anchor = None;
+        self.cleanup_modal = None;
+        self.confirm_delete = None;
+        self.lock_dialog = None;
+        self.lock_targets.clear();
+        self.unprotect_dialog = None;
+        self.unprotect_targets.clear();
         self.ensure_edit();
         if self.mode == Mode::Source {
             if let Some(e) = self.cur_edit_opt() {
@@ -915,28 +923,6 @@ impl App {
     pub fn forget_vault(&mut self, path: &Path) {
         self.persist.vaults.retain(|v| v.path != path);
         self.persist_later();
-    }
-
-    pub fn reset_sample(&mut self, tx: &mut Tx) {
-        let path = sample_path();
-        if let Err(e) = vault::write_sample(&path) {
-            self.notice = Some(match self.lang() {
-                crate::i18n::Lang::En => format!("Could not restore the sample notes: {e}"),
-                crate::i18n::Lang::It => format!("Impossibile ripristinare le note di esempio: {e}"),
-            });
-            return;
-        }
-        let tabs: Vec<String> = crate::sample::TABS.iter().map(|s| s.to_string()).collect();
-        self.persist.sessions.insert(
-            path.to_string_lossy().into_owned(),
-            Session { tabs: tabs.clone(), active: Some(tabs[0].clone()), recent: tabs, expanded: vec!["Drafts".into(), "Journal".into()], ..Default::default() },
-        );
-        // Load without storing the current session over the one just written.
-        self.vault = None;
-        self.open_vault(path, tx);
-        if let Some(e) = self.cur_edit_opt() {
-            e.set_selection(0, 0);
-        }
     }
 
     // ---------- Notes ----------
@@ -1131,8 +1117,16 @@ impl App {
         self.set_text(&a, t);
     }
 
+    #[cfg(target_os = "macos")]
+    pub fn reveal_in_finder(&mut self, rel: &str) {
+        let Some(v) = &self.vault else { return };
+        let path = if rel.is_empty() { v.path.clone() } else { v.path.join(rel) };
+        let _ = std::process::Command::new("open").arg("-R").arg(&path).spawn();
+    }
+
     pub fn start_rename(&mut self, tx: &mut Tx) {
         let Some(a) = &self.active else { return };
+        self.focus = false;
         let mut e = TextEdit::new(md::base(a));
         let n = e.text.len();
         e.set_selection(0, n);
@@ -1193,6 +1187,12 @@ impl App {
             if *t == old {
                 *t = np.clone();
             }
+        }
+        if self.selected_notes.remove(&old) {
+            self.selected_notes.insert(np.clone());
+        }
+        if self.selection_anchor.as_deref() == Some(old.as_str()) {
+            self.selection_anchor = Some(np.clone());
         }
         self.active = Some(np);
         self.rebuild_names();
@@ -1380,6 +1380,15 @@ impl App {
     pub fn escape(&mut self, tx: &mut Tx) -> bool {
         if self.palette.is_some() {
             self.close_palette(tx);
+        } else if self.confirm_delete.is_some() {
+            self.confirm_delete = None;
+        } else if self.cleanup_modal.is_some() {
+            self.cleanup_modal = None;
+        self.confirm_delete = None;
+        self.lock_dialog = None;
+        self.lock_targets.clear();
+        self.unprotect_dialog = None;
+        self.unprotect_targets.clear();
         } else if self.settings_open {
             self.settings_open = false;
         } else if self.tree_menu.is_some() {
@@ -1390,6 +1399,8 @@ impl App {
             self.cancel_rename(tx);
         } else if self.creating.is_some() {
             self.creating = None;
+        } else if !self.selected_notes.is_empty() {
+            self.clear_selection();
         } else if self.focus {
             self.focus = false;
         } else {

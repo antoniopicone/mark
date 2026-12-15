@@ -73,7 +73,7 @@ pub fn commands(s: &App, dark: bool) -> Vec<Cmd> {
                 s.toggle_pin(&a);
             }
         }));
-        v.push(cmd(l.t("ui.delete_note"), &[], |s, _| s.delete_note()));
+        v.push(cmd(l.t("ui.delete_note"), &[], |s, _| s.ask_delete_active()));
         v.push(cmd(l.t("ui.close_tab"), &[], |s, _| {
             if let Some(a) = s.active.clone() {
                 s.close_tab(&a);
@@ -103,7 +103,6 @@ pub fn commands(s: &App, dark: bool) -> Vec<Cmd> {
         v.push(cmd(l.t("ui.quit"), &["Mod", "Q"], |s, tx| s.quit(tx)));
     }
     v.push(cmd(l.t("ui.switch_folder"), &[], |s, tx| s.go_welcome(tx)));
-    v.push(cmd(l.t("ui.restore_sample_notes"), &[], |s, tx| s.reset_sample(tx)));
     v
 }
 

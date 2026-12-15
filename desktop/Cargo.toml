@@ -10,6 +10,8 @@ name = "mark"
 path = "src/main.rs"
 
 [dependencies]
+# Shared Post-Quantum crypto (ML-KEM-1024 + X25519 + Argon2id + AES-256-GCM) & Markdown core.
+mark-core = { path = "../crates/mark-core", default-features = false }
 # Rune at bf3f9d4, plus the bounce at the ends of a trackpad scroll (vendor/rune/MARK.md).
 rune = { path = "vendor/rune", default-features = false, features = ["accessibility", "dbus", "svg", "native-file-dialog", "metal-backend"] }
 # Mermaid diagrams in the preview. Without `layout-elk`: its engine is under the EPL, not MIT.

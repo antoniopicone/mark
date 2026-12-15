@@ -26,6 +26,7 @@ pub struct DragNote {
 pub enum MenuOn {
     Folder(String),
     Note(String),
+    Multi,
     Root,
 }
 
@@ -226,6 +227,12 @@ impl App {
         if self.active.as_deref() == Some(from) {
             self.active = Some(to.clone());
         }
+        if self.selected_notes.remove(from) {
+            self.selected_notes.insert(to.clone());
+        }
+        if self.selection_anchor.as_deref() == Some(from) {
+            self.selection_anchor = Some(to.clone());
+        }
         if !folder.is_empty() {
             self.expanded.insert(folder.to_string());
         }
@@ -331,6 +338,10 @@ impl App {
         }
         self.recent.retain(|p| !inside(p));
         self.pinned.retain(|p| !inside(p));
+        self.selected_notes.retain(|p| !inside(p));
+        if self.selection_anchor.as_deref().is_some_and(inside) {
+            self.selection_anchor = None;
+        }
         self.unlocked.retain(|p, _| !inside(p));
         self.expanded.retain(|p| !inside(p));
         if self.new_folder.as_ref().is_some_and(|nf| inside(&nf.parent)) {
@@ -346,11 +357,220 @@ impl App {
     /// Moves a note to `.trash` in the folder, open or not.
     pub fn delete_path(&mut self, p: &str) {
         let was = self.active.clone();
+        self.selected_notes.remove(p);
+        if self.selection_anchor.as_deref() == Some(p) {
+            self.selection_anchor = None;
+        }
         self.active = Some(p.to_string());
         self.delete_note();
         if was.as_deref() != Some(p) {
             self.active = was.filter(|a| self.files().contains_key(a));
         }
+    }
+
+    /// Returns the notes currently visible in the sidebar tree in exact visual order,
+    /// used for Shift+Click contiguous range selection.
+    pub fn visible_sidebar_notes(&self) -> Vec<String> {
+        let Some(vault) = &self.vault else { return Vec::new() };
+        let filtering = !self.tag_filter.is_empty();
+        let tagged = filtering.then(|| self.memo.tagged(&vault.files, &self.tag_filter, self.files_gen));
+        let shown = |f: &String| tagged.as_ref().is_none_or(|t| t.contains(f));
+        let mut pinned = self.pinned_notes();
+        pinned.retain(|f| shown(f));
+
+        let mut out = Vec::new();
+        if self.pins_open {
+            out.extend(pinned.iter().cloned());
+        }
+
+        struct DirNode {
+            folders: std::collections::BTreeMap<String, DirNode>,
+            files: Vec<String>,
+            path: String,
+        }
+        impl DirNode {
+            fn new(path: String) -> Self {
+                Self { folders: std::collections::BTreeMap::new(), files: Vec::new(), path }
+            }
+            fn add(&mut self, path: &str) -> &mut Self {
+                let mut n = self;
+                for part in path.split('/') {
+                    let child = if n.path.is_empty() { part.to_string() } else { format!("{}/{part}", n.path) };
+                    n = n.folders.entry(part.to_string()).or_insert_with(|| DirNode::new(child));
+                }
+                n
+            }
+        }
+        fn nat(a: &str, b: &str) -> std::cmp::Ordering {
+            a.to_lowercase().cmp(&b.to_lowercase()).then_with(|| a.cmp(b))
+        }
+        fn walk_visible(s: &App, n: &DirNode, out: &mut Vec<String>) {
+            let mut names: Vec<&String> = n.folders.keys().collect();
+            names.sort_by(|a, b| nat(a, b));
+            for name in names {
+                let f = &n.folders[name];
+                let open = !s.tag_filter.is_empty() || s.expanded.contains(&f.path);
+                if open {
+                    walk_visible(s, f, out);
+                }
+            }
+            let mut files: Vec<&String> = n.files.iter().collect();
+            files.sort_by(|a, b| nat(md::base(a), md::base(b)));
+            for f in files {
+                out.push(f.clone());
+            }
+        }
+
+        let mut root = DirNode::new(String::new());
+        if !filtering {
+            for f in &vault.folders {
+                root.add(f);
+            }
+        }
+        for f in vault.files.keys().filter(|f| !pinned.contains(f) && shown(f)) {
+            let d = md::dir(f);
+            let n = if d.is_empty() { &mut root } else { root.add(d) };
+            n.files.push(f.clone());
+        }
+        walk_visible(self, &root, &mut out);
+        out
+    }
+
+    /// Handles clicking a note row in the sidebar:
+    /// - Plain click clears multi-selection and opens the note.
+    /// - Cmd/Ctrl+Click toggles the note in `selected_notes`.
+    /// - Shift+Click selects the contiguous visible range from the anchor to `path`.
+    pub fn select_note_click(&mut self, path: &str, tx: &mut Tx) {
+        let mods = tx.mods();
+        if mods.shift {
+            let visible = self.visible_sidebar_notes();
+            let anchor = self.selection_anchor.as_deref().or(self.active.as_deref()).unwrap_or(path);
+            if let (Some(a), Some(b)) = (visible.iter().position(|x| x == anchor), visible.iter().position(|x| x == path)) {
+                let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+                for p in &visible[lo..=hi] {
+                    self.selected_notes.insert(p.clone());
+                }
+            } else {
+                self.selected_notes.insert(path.to_string());
+            }
+            self.selection_anchor = Some(path.to_string());
+            return;
+        }
+        if mods.cmd {
+            if self.selected_notes.is_empty() {
+                if let Some(a) = self.active.clone().filter(|a| a != path && self.files().contains_key(a)) {
+                    self.selected_notes.insert(a);
+                }
+            }
+            if !self.selected_notes.remove(path) {
+                self.selected_notes.insert(path.to_string());
+            }
+            self.selection_anchor = Some(path.to_string());
+            return;
+        }
+        self.selected_notes.clear();
+        self.selection_anchor = Some(path.to_string());
+        self.open_file(path, None, tx);
+    }
+
+    /// Toggles one note in `selected_notes` directly (used by the row checkbox in multi-select mode).
+    pub fn toggle_note_selected(&mut self, path: &str) {
+        if !self.selected_notes.remove(path) {
+            self.selected_notes.insert(path.to_string());
+        }
+        self.selection_anchor = Some(path.to_string());
+    }
+
+    /// Clears the sidebar multi-selection.
+    pub fn clear_selection(&mut self) {
+        self.selected_notes.clear();
+        self.tree_menu = None;
+    }
+
+    /// Active selected notes that still exist in the vault.
+    pub fn selected_existing(&self) -> Vec<String> {
+        let files = self.files();
+        self.selected_notes.iter().filter(|p| files.contains_key(*p)).cloned().collect()
+    }
+
+    /// Pins all selected notes, or unpins them all if every selected note is already pinned.
+    pub fn pin_selected(&mut self) {
+        let targets = self.selected_existing();
+        if targets.is_empty() {
+            return;
+        }
+        let all_pinned = targets.iter().all(|p| self.is_pinned(p));
+        for p in targets {
+            if all_pinned {
+                if self.is_pinned(&p) {
+                    self.toggle_pin(&p);
+                }
+            } else if !self.is_pinned(&p) {
+                self.toggle_pin(&p);
+            }
+        }
+        self.tree_menu = None;
+    }
+
+    /// Moves all selected notes currently inside subfolders to the vault root.
+    pub fn move_selected_to_root(&mut self, tx: &mut Tx) {
+        let targets: Vec<String> = self.selected_existing().into_iter().filter(|p| !md::dir(p).is_empty()).collect();
+        for p in targets {
+            self.move_note(&p, "", tx);
+        }
+        self.tree_menu = None;
+    }
+
+    /// Opens the confirmation modal before moving one or more notes to `.trash`.
+    pub fn ask_delete_notes(&mut self, paths: Vec<String>) {
+        let targets: Vec<String> = paths.into_iter().filter(|p| self.files().contains_key(p)).collect();
+        if targets.is_empty() {
+            return;
+        }
+        self.tree_menu = None;
+        self.cleanup_modal = None;
+        self.confirm_delete = Some(targets);
+    }
+
+    /// Opens the confirmation modal for all currently selected notes in the sidebar.
+    pub fn ask_delete_selected(&mut self) {
+        let targets = self.selected_existing();
+        self.ask_delete_notes(targets);
+    }
+
+    /// Opens the confirmation modal for the active note (e.g. from the command palette).
+    pub fn ask_delete_active(&mut self) {
+        if let Some(a) = self.active.clone() {
+            self.ask_delete_notes(vec![a]);
+        }
+    }
+
+    /// Executes the pending deletion after user confirmation.
+    pub fn confirm_delete_notes(&mut self) {
+        let Some(targets) = self.confirm_delete.take() else { return };
+        let multi = targets.len() > 1;
+        for p in targets {
+            self.delete_path(&p);
+        }
+        if multi {
+            self.selected_notes.clear();
+        }
+        self.tree_menu = None;
+    }
+
+    pub fn cancel_delete_notes(&mut self) {
+        self.confirm_delete = None;
+    }
+
+    /// Moves all selected notes to `.trash` and clears the selection.
+    #[allow(dead_code)]
+    pub fn delete_selected(&mut self) {
+        let targets = self.selected_existing();
+        for p in targets {
+            self.delete_path(&p);
+        }
+        self.selected_notes.clear();
+        self.tree_menu = None;
     }
 }
 

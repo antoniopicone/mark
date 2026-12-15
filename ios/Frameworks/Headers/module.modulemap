@@ -1,0 +1,4 @@
+module mark_coreFFI {
+    header "mark_coreFFI.h"
+    export *
+}

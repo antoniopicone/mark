@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use rune::{Color, El, ScrollSpec, Span, col, el, icon, rich, row, text, text_input};
 
 use super::V;
-use super::widgets::{CHEVRON_RIGHT, CLOSE, FOLDER, FOLDER_OPEN, FOLDER_PLUS, PIN, PLUS, SEARCH, label};
+use super::widgets::{BROOM, CHECK, CHEVRON_RIGHT, CLOSE, FOLDER, FOLDER_OPEN, FOLDER_PLUS, LOCK, PIN, PLUS, SEARCH, label, outline_button};
 use crate::folders::{MenuOn, row_key};
 use crate::app::{App, Sel};
 use crate::keys::k;
@@ -18,13 +18,14 @@ pub fn sidebar(v: V) -> El {
     let l = v.lang();
     let searching = !s.query.text.trim().is_empty();
     let nf_lbl = l.t("ui.new_folder");
-    let top = row()
+    let cl_lbl = l.t("cleanup.button_help");
+    let mut top = row()
         .key("side-top")
         .w_full()
         .pt(4.0)
         .px(12.0)
         .pb(10.0)
-        .gap(6.0)
+        .gap(4.0)
         .center_y()
         .child(search_box(v).grow(1.0).min_w(0.0))
         .child(
@@ -41,9 +42,119 @@ pub fn sidebar(v: V) -> El {
                 .on_press_tx(|s: &mut App, tx| s.start_new_folder("", tx))
                 .child(icon(&FOLDER_PLUS, 15.0).color(p.mute).group_color(p.ink)),
         );
+    if !searching {
+        top = top.child(
+            row()
+                .key("cleanup-button")
+                .size(28.0, 28.0)
+                .center()
+                .radius(6.0)
+                .hover(p.hover)
+                .hover_group()
+                .role("button")
+                .label(cl_lbl)
+                .help(cl_lbl)
+                .on_press(|s: &mut App| s.open_cleanup())
+                .child(icon(&BROOM, 15.0).color(p.mute).group_color(p.ink)),
+        );
+    }
     let body = if searching { search_results(v) } else { col().key("browse").w_full().child(files_panel(v)).child(tags_section(v)) };
     let list = col().key("side-scroll").grow(1.0).min_h(0.0).w_full().scroll(ScrollSpec { stick_bottom: false }).child(col().key("side-list").w_full().pb(12.0).child(body));
-    col().key("sidebar").w(248.0).h_full().min_h(0.0).child(top).child(list)
+    let mut bar = col().key("sidebar").w(248.0).h_full().min_h(0.0).child(top);
+    if !searching && !s.selected_existing().is_empty() {
+        bar = bar.child(selection_bar(v));
+    }
+    bar.child(list)
+}
+
+/// Compact action bar shown at the top of the file list while multiple notes are selected.
+fn selection_bar(v: V) -> El {
+    let p = v.p;
+    let s = v.s;
+    let l = v.lang();
+    let sel = s.selected_existing();
+    let count = sel.len();
+    let all_pinned = !sel.is_empty() && sel.iter().all(|path| s.is_pinned(path));
+    let has_nested = sel.iter().any(|path| !md::dir(path).is_empty());
+
+    let count_lbl = match l {
+        crate::i18n::Lang::It => format!("{count} {}", if count == 1 { "selezionata" } else { "selezionate" }),
+        crate::i18n::Lang::En => format!("{count} selected"),
+    };
+    let pin_lbl = if all_pinned { l.t("sidebar.multi_unpin_short") } else { l.t("sidebar.multi_pin_short") };
+
+    let pill = |key: &str, txt: &str, color: Color, help: &str| {
+        row()
+            .key(key)
+            .h(24.0)
+            .px(8.0)
+            .center()
+            .radius(5.0)
+            .fill(p.bg)
+            .border(1.0, p.line)
+            .border_layout()
+            .hover(p.hover)
+            .role("button")
+            .label(help)
+            .help(help)
+            .child(label(txt, sans(11.5, 500.0), color))
+    };
+
+    let row1 = row()
+        .key("sel-actions-1")
+        .w_full()
+        .gap(6.0)
+        .child(
+            pill("sel-pin", pin_lbl, p.ink2, if all_pinned { l.t("ui.unpin") } else { l.t("ui.pin") })
+                .grow(1.0)
+                .on_press(|s: &mut App| s.pin_selected()),
+        )
+        .child(
+            pill("sel-del", l.t("ui.delete"), p.err, l.t("ui.delete"))
+                .grow(1.0)
+                .on_press(|s: &mut App| s.ask_delete_selected()),
+        );
+
+    let mut box_ = col()
+        .key("selection-bar")
+        .mx(10.0)
+        .mb(8.0)
+        .px(8.0)
+        .py(7.0)
+        .gap(6.0)
+        .radius(8.0)
+        .fill(p.soft)
+        .border(1.0, p.acc.alpha(0.35))
+        .border_layout()
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .justify_between()
+                .child(label(count_lbl, mono(11.0, 500.0), p.acc))
+                .child(
+                    row()
+                        .key("sel-clear")
+                        .size(18.0, 18.0)
+                        .center()
+                        .radius(4.0)
+                        .hover(p.hover)
+                        .role("button")
+                        .label(l.t("sidebar.clear_selection"))
+                        .help(l.t("sidebar.clear_selection"))
+                        .on_press(|s: &mut App| s.clear_selection())
+                        .child(icon(&CLOSE, 8.0).color(p.mute)),
+                ),
+        )
+        .child(row1);
+    if has_nested {
+        box_ = box_.child(
+            pill("sel-root", l.t("ui.move_to_folder_root"), p.ink2, l.t("ui.move_to_folder_root"))
+                .w_full()
+                .on_press_tx(|s: &mut App, tx| s.move_selected_to_root(tx)),
+        );
+    }
+    box_
 }
 
 struct Node {
@@ -142,7 +253,7 @@ fn walk(v: V, n: &Node, depth: usize, rows: &mut Vec<El>) {
             .child(icon(&PLUS, 10.0).color(v.p.mute));
         rows.push(
             tree_row(v, &row_key("dir", &f.path), name, depth, true, open, false, None)
-                .help(f.path.clone())
+                .help(full_path(v, &f.path))
                 .on_press(move |s: &mut App| s.toggle_folder(&path))
                 .on_secondary_press(move |s: &mut App, at, _| s.open_tree_menu(MenuOn::Folder(menu_path.clone()), at.x, at.y))
                 .child(add),
@@ -158,15 +269,39 @@ fn walk(v: V, n: &Node, depth: usize, rows: &mut Vec<El>) {
     }
 }
 
-/// A note's row: a press opens it, a drag moves it, and a right-click opens its menu.
+/// The full filesystem path of a vault-relative file or folder, shown on hover.
+fn full_path(v: V, rel: &str) -> String {
+    v.s.vault
+        .as_ref()
+        .map(|vt| vt.path.join(rel).to_string_lossy().into_owned())
+        .unwrap_or_else(|| rel.to_string())
+}
+
+/// A note's row: a press opens it (or Cmd/Shift-click multi-selects), a drag moves it,
+/// and a right-click opens its menu (or the multi-selection menu when selected).
 fn note_row(v: V, f: &str, depth: usize) -> El {
     let on = v.s.active.as_deref() == Some(f);
+    let selected = v.s.selected_notes.contains(f);
+    let multi_mode = !v.s.selected_notes.is_empty();
+    let lock_color = if v.s.note_unlocked(f) {
+        Some(v.p.acc)
+    } else if v.s.note_locked(f) {
+        Some(v.p.mute)
+    } else {
+        None
+    };
     let (path, drag_path, menu_path) = (f.to_string(), f.to_string(), f.to_string());
-    tree_row(v, &row_key("file", f), md::base(f), depth, false, false, on, None)
-        .help(f.to_string())
-        .on_press_tx(move |s: &mut App, tx| s.open_file(&path, None, tx))
+    tree_row_full(v, &row_key("file", f), md::base(f), depth, false, false, on, selected, multi_mode, Some(f), lock_color, None)
+        .help(full_path(v, f))
+        .on_press_tx(move |s: &mut App, tx| s.select_note_click(&path, tx))
         .on_drag(move |s: &mut App, d: &mut rune::Drag, tx| s.drag_note(&drag_path, d, tx))
-        .on_secondary_press(move |s: &mut App, at, _| s.open_tree_menu(MenuOn::Note(menu_path.clone()), at.x, at.y))
+        .on_secondary_press(move |s: &mut App, at, _| {
+            if s.selected_notes.contains(&menu_path) {
+                s.open_tree_menu(MenuOn::Multi, at.x, at.y);
+            } else {
+                s.open_tree_menu(MenuOn::Note(menu_path.clone()), at.x, at.y);
+            }
+        })
 }
 
 /// The Pinned group at the top of the tree: a row with a pin in place of the folder icon, and
@@ -187,13 +322,7 @@ fn pins_group(v: V, pinned: &[String]) -> El {
     let mut c = col().key(crate::pins::GROUP).w_full().child(head);
     if open {
         for f in pinned {
-            let mut r = note_row(v, f, 1);
-            let dir = md::dir(f);
-            if !dir.is_empty() {
-                let name = dir.rsplit('/').next().unwrap_or(dir);
-                r = r.child(label(name.to_string(), mono(11.0, 400.0), p.mute).shrink().min_w(0.0).truncate());
-            }
-            c = c.child(r);
+            c = c.child(note_row(v, f, 1));
         }
     }
     c
@@ -202,16 +331,50 @@ fn pins_group(v: V, pinned: &[String]) -> El {
 /// A row of the tree. `glyph` takes the place of the folder icon, as the Pinned group's pin does.
 #[allow(clippy::too_many_arguments)]
 fn tree_row(v: V, key: &str, name: &str, depth: usize, folder: bool, open: bool, on: bool, glyph: Option<&'static rune::Icon>) -> El {
+    tree_row_full(v, key, name, depth, folder, open, on, false, false, None, None, glyph)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn tree_row_full(
+    v: V,
+    key: &str,
+    name: &str,
+    depth: usize,
+    folder: bool,
+    open: bool,
+    on: bool,
+    selected: bool,
+    multi_mode: bool,
+    toggle_rel: Option<&str>,
+    lock_color: Option<Color>,
+    glyph: Option<&'static rune::Icon>,
+) -> El {
     let p = v.p;
-    let color = if folder || !on { p.ink2 } else { p.ink };
-    let weight = if folder || on { 500.0 } else { 400.0 };
-    let chev = el()
-        .key("chev")
-        .w(12.0)
-        .h(12.0)
-        .center()
-        .opacity(if folder { 1.0 } else { 0.0 })
-        .child(icon(&CHEVRON_RIGHT, 8.0).color(p.mute).rotate(if open { std::f32::consts::FRAC_PI_2 } else { 0.0 }).rotate_motion(rune::Spring::new(0.12, 0.0)));
+    let color = if folder || (!on && !selected) { p.ink2 } else { p.ink };
+    let weight = if folder || on || selected { 500.0 } else { 400.0 };
+    let lead = if !folder && multi_mode {
+        let rel = toggle_rel.unwrap_or_default().to_string();
+        let mut box_ = row()
+            .key("sel-chk")
+            .size(14.0, 14.0)
+            .center()
+            .radius(4.0)
+            .fill(if selected { p.button } else { Color::TRANSPARENT })
+            .border(1.0, if selected { p.button } else { p.mark })
+            .border_layout()
+            .on_press(move |s: &mut App| s.toggle_note_selected(&rel));
+        if selected {
+            box_ = box_.child(icon(&CHECK, 9.0));
+        }
+        box_
+    } else {
+        el().key("chev")
+            .w(12.0)
+            .h(12.0)
+            .center()
+            .opacity(if folder { 1.0 } else { 0.0 })
+            .child(icon(&CHEVRON_RIGHT, 8.0).color(p.mute).rotate(if open { std::f32::consts::FRAC_PI_2 } else { 0.0 }).rotate_motion(rune::Spring::new(0.12, 0.0)))
+    };
     let dragged = v.s.dragging.as_ref().is_some_and(|d| d.active && key == row_key("file", &d.path));
     let target = folder && v.s.dragging.as_ref().is_some_and(|d| d.active && d.target.as_ref().is_some_and(|t| key == row_key("dir", t)));
     let mut r = row()
@@ -227,8 +390,10 @@ fn tree_row(v: V, key: &str, name: &str, depth: usize, folder: bool, open: bool,
         .hover_group()
         .role("treeitem")
         .label(name.to_string())
-        .child(chev);
-    if on {
+        .child(lead);
+    if selected {
+        r = r.fill(p.soft).border(1.0, p.acc.alpha(0.45)).border_layout();
+    } else if on {
         r = r.fill(p.act);
     }
     if target {
@@ -240,6 +405,8 @@ fn tree_row(v: V, key: &str, name: &str, depth: usize, folder: bool, open: bool,
     if folder {
         let glyph = glyph.unwrap_or(if open { &FOLDER_OPEN } else { &FOLDER });
         r = r.expanded(open).child(el().key("ficon").size(15.0, 15.0).center().child(icon(glyph, 15.0).color(p.mute)));
+    } else if let Some(lc) = lock_color {
+        r = r.child(el().key("lock-icon").size(13.0, 13.0).center().child(icon(&LOCK, 13.0).color(lc)));
     }
     r.child(text(name).font(sans(13.5, weight)).color(color).truncate().grow(1.0).shrink().min_w(0.0))
 }
@@ -291,14 +458,22 @@ pub fn tree_menu(v: V) -> El {
         return confirm_delete_folder(v, f, m.x, m.y);
     }
     type Run = Box<dyn Fn(&mut App, &mut rune::Tx)>;
-    let mut items: Vec<(&str, Run)> = Vec::new();
+    let mut items: Vec<(String, Run)> = Vec::new();
     match m.on.clone() {
         MenuOn::Folder(f) => {
             let (f2, f3) = (f.clone(), f.clone());
             let (mx, my) = (m.x, m.y);
-            items.push((l.t("ui.new_note_here"), Box::new(move |s, tx| s.new_note_in(Some(&f), None, tx))));
-            items.push((l.t("ui.new_folder_here"), Box::new(move |s, tx| s.start_new_folder(&f2, tx))));
-            items.push((l.t("ui.delete_folder"), Box::new(move |s, _| s.ask_delete_folder(&f3, mx, my))));
+            items.push((l.t("ui.new_note_here").into(), Box::new(move |s, tx| s.new_note_in(Some(&f), None, tx))));
+            items.push((l.t("ui.new_folder_here").into(), Box::new(move |s, tx| s.start_new_folder(&f2, tx))));
+            #[cfg(target_os = "macos")]
+            {
+                let f_reveal = f3.clone();
+                items.push((l.t("ui.reveal_in_finder").into(), Box::new(move |s, _| {
+                    s.tree_menu = None;
+                    s.reveal_in_finder(&f_reveal);
+                })));
+            }
+            items.push((l.t("ui.delete_folder").into(), Box::new(move |s, _| s.ask_delete_folder(&f3, mx, my))));
         }
         MenuOn::Note(n) => {
             let (n1, n2, n3, n4) = (n.clone(), n.clone(), n.clone(), n.clone());
@@ -307,36 +482,120 @@ pub fn tree_menu(v: V) -> El {
             } else {
                 l.t("ui.pin")
             };
-            items.push((pin, Box::new(move |s, _| s.toggle_pin(&n4))));
-            items.push((l.t("ui.new_note_here"), Box::new(move |s, tx| s.new_note_in(Some(md::dir(&n1)), None, tx))));
-            items.push((l.t("ui.rename"), Box::new(move |s, tx| {
+            items.push((pin.into(), Box::new(move |s, _| s.toggle_pin(&n4))));
+            items.push((l.t("ui.new_note_here").into(), Box::new(move |s, tx| s.new_note_in(Some(md::dir(&n1)), None, tx))));
+            items.push((l.t("ui.rename").into(), Box::new(move |s, tx| {
                 s.tree_menu = None;
                 s.open_file(&n2, None, tx);
                 s.start_rename(tx);
             })));
             if !md::dir(&n).is_empty() {
-                items.push((l.t("ui.move_to_folder_root"), Box::new(move |s, tx| {
+                items.push((l.t("ui.move_to_folder_root").into(), Box::new(move |s, tx| {
                     s.tree_menu = None;
                     s.move_note(&n3, "", tx);
                 })));
             }
-            items.push((l.t("ui.delete_note"), Box::new(move |s, _| {
-                s.tree_menu = None;
-                s.delete_path(&n);
+            if v.s.note_unlocked(&n) {
+                let n_lock = n.clone();
+                let n_unp = n.clone();
+                items.push((l.t("ui.lock_note_now").into(), Box::new(move |s, _| {
+                    s.tree_menu = None;
+                    s.relock_path(&n_lock);
+                })));
+                items.push((l.t("ui.remove_protection").into(), Box::new(move |s, tx| {
+                    s.ask_unprotect_paths(vec![n_unp.clone()], tx);
+                })));
+            } else if v.s.note_locked(&n) {
+                let n_unp = n.clone();
+                items.push((l.t("ui.remove_protection_dots").into(), Box::new(move |s, tx| {
+                    s.ask_unprotect_paths(vec![n_unp.clone()], tx);
+                })));
+            } else {
+                let n_lock = n.clone();
+                items.push((l.t("ui.protect_note").into(), Box::new(move |s, tx| {
+                    s.ask_lock_paths(vec![n_lock.clone()], tx);
+                })));
+            }
+            #[cfg(target_os = "macos")]
+            {
+                let n_reveal = n.clone();
+                items.push((l.t("ui.reveal_in_finder").into(), Box::new(move |s, _| {
+                    s.tree_menu = None;
+                    s.reveal_in_finder(&n_reveal);
+                })));
+            }
+            items.push((l.t("ui.delete_note").into(), Box::new(move |s, _| {
+                s.ask_delete_notes(vec![n.clone()]);
             })));
         }
+        MenuOn::Multi => {
+            let sel = v.s.selected_existing();
+            let n = sel.len();
+            let all_pinned = !sel.is_empty() && sel.iter().all(|p| v.s.is_pinned(p));
+            let has_nested = sel.iter().any(|p| !md::dir(p).is_empty());
+            let protectable: Vec<String> = sel
+                .iter()
+                .filter(|p| !v.s.note_locked(p) && !v.s.note_unlocked(p))
+                .cloned()
+                .collect();
+            let protected: Vec<String> = sel
+                .iter()
+                .filter(|p| v.s.note_locked(p) || v.s.note_unlocked(p))
+                .cloned()
+                .collect();
+            let pin_lbl = if all_pinned { l.t("ui.unpin") } else { l.t("ui.pin") };
+            items.push((pin_lbl.into(), Box::new(|s, _| s.pin_selected())));
+            if !protectable.is_empty() {
+                let p_count = protectable.len();
+                let protect_lbl = if p_count == 1 {
+                    l.t("ui.protect_note").to_string()
+                } else {
+                    match l {
+                        crate::i18n::Lang::It => format!("Proteggi {p_count} note…"),
+                        crate::i18n::Lang::En => format!("Protect {p_count} notes…"),
+                    }
+                };
+                items.push((protect_lbl, Box::new(move |s, tx| {
+                    s.ask_lock_paths(protectable.clone(), tx);
+                })));
+            }
+            if !protected.is_empty() {
+                let u_count = protected.len();
+                let unp_lbl = if u_count == 1 {
+                    l.t("ui.remove_protection_dots").to_string()
+                } else {
+                    match l {
+                        crate::i18n::Lang::It => format!("Rimuovi protezione ({u_count})…"),
+                        crate::i18n::Lang::En => format!("Remove protection ({u_count})…"),
+                    }
+                };
+                items.push((unp_lbl, Box::new(move |s, tx| {
+                    s.ask_unprotect_paths(protected.clone(), tx);
+                })));
+            }
+            if has_nested {
+                items.push((l.t("ui.move_to_folder_root").into(), Box::new(|s, tx| s.move_selected_to_root(tx))));
+            }
+            let del_lbl = match l {
+                crate::i18n::Lang::It => format!("Elimina {n} {}", if n == 1 { "nota" } else { "note" }),
+                crate::i18n::Lang::En => format!("Delete {n} {}", if n == 1 { "note" } else { "notes" }),
+            };
+            items.push((del_lbl, Box::new(|s, _| s.ask_delete_selected())));
+            items.push((l.t("sidebar.clear_selection").into(), Box::new(|s, _| s.clear_selection())));
+        }
         MenuOn::Root => {
-            items.push((l.t("ui.new_note"), Box::new(|s, tx| s.new_note_in(Some(""), None, tx))));
-            items.push((l.t("ui.new_folder"), Box::new(|s, tx| s.start_new_folder("", tx))));
+            items.push((l.t("ui.new_note").into(), Box::new(|s, tx| s.new_note_in(Some(""), None, tx))));
+            items.push((l.t("ui.new_folder").into(), Box::new(|s, tx| s.start_new_folder("", tx))));
         }
     }
-    let w = 200.0;
+    let w = 220.0;
     let h = 10.0 + 30.0 * items.len() as f32;
     let x = m.x.min(v.vw - w - 8.0).max(8.0);
     let y = m.y.min(v.vh - h - 8.0).max(8.0);
     let [a, b] = theme::menu_shadows();
     let mut panel = col().key("tree-menu").absolute(x, y).w(w).padding(5.0).radius(9.0).fill(p.bg).box_shadow(a).box_shadow(b).role("menu").modal(true, |s: &mut App| s.tree_menu = None);
     for (i, (t, run)) in items.into_iter().enumerate() {
+        let lbl = t.clone();
         panel = panel.child(
             row()
                 .key(format!("tm-{i}"))
@@ -347,7 +606,7 @@ pub fn tree_menu(v: V) -> El {
                 .radius(6.0)
                 .hover(p.hover)
                 .role("menuitem")
-                .label(t)
+                .label(lbl)
                 .on_press_tx(move |s: &mut App, tx| {
                     s.tree_menu = None;
                     run(s, tx);
@@ -399,6 +658,108 @@ fn confirm_delete_folder(v: V, folder: &str, mx: f32, my: f32) -> El {
                 })),
         );
     el().key("tree-menu-layer").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).paint_order(55).child(panel)
+}
+
+/// Centered confirmation modal before moving one or more notes to `.trash`.
+pub fn delete_confirm_dialog(v: V) -> El {
+    let p = v.p;
+    let l = v.lang();
+    let Some(targets) = &v.s.confirm_delete else { return el() };
+    let n = targets.len();
+    let title = if n == 1 {
+        l.t("ui.delete_note").to_string()
+    } else {
+        match l {
+            crate::i18n::Lang::It => format!("Elimina {n} note"),
+            crate::i18n::Lang::En => format!("Delete {n} notes"),
+        }
+    };
+    let desc = if n == 1 {
+        let name = md::base(&targets[0]);
+        match l {
+            crate::i18n::Lang::It => format!("Vuoi spostare «{name}» nel cestino?"),
+            crate::i18n::Lang::En => format!("Move “{name}” to the trash?"),
+        }
+    } else {
+        match l {
+            crate::i18n::Lang::It => format!("Vuoi spostare queste {n} note nel cestino?"),
+            crate::i18n::Lang::En => format!("Move these {n} notes to the trash?"),
+        }
+    };
+    let mut panel = col()
+        .key("delete-confirm-dialog")
+        .w(400.0)
+        .padding(24.0)
+        .gap(14.0)
+        .radius(12.0)
+        .fill(p.bg)
+        .box_shadow(theme::settings_shadows()[0])
+        .box_shadow(theme::settings_shadows()[1])
+        .role("dialog")
+        .label(title.clone())
+        .modal(true, |s: &mut App| s.cancel_delete_notes())
+        .child(
+            col()
+                .gap(6.0)
+                .child(label(title, sans(15.0, 600.0), p.ink))
+                .child(text(desc).font(sans(13.0, 400.0).lh(13.0 * 1.45)).color(p.ink2).wrap()),
+        );
+    if n > 1 {
+        let mut list = col().key("del-preview-list").w_full().gap(4.0);
+        for (i, path) in targets.iter().enumerate() {
+            let dir = md::dir(path);
+            let line = if dir.is_empty() {
+                md::base(path).to_string()
+            } else {
+                format!("{} · {dir}", md::base(path))
+            };
+            list = list.child(
+                row()
+                    .key(format!("del-item-{i}"))
+                    .w_full()
+                    .px(10.0)
+                    .py(5.0)
+                    .radius(6.0)
+                    .fill(p.code)
+                    .child(text(line).font(sans(12.0, 400.0)).color(p.ink2).truncate().grow(1.0).shrink().min_w(0.0)),
+            );
+        }
+        panel = panel.child(
+            col()
+                .key("del-preview-scroll")
+                .w_full()
+                .max_h(150.0)
+                .scroll(ScrollSpec { stick_bottom: false })
+                .child(list),
+        );
+    }
+    let del_btn = row()
+        .key("confirm-delete-ok")
+        .h(32.0)
+        .px(14.0)
+        .center()
+        .radius(7.0)
+        .fill(p.err)
+        .hover(p.err.alpha(0.85))
+        .role("button")
+        .label(l.t("ui.delete"))
+        .on_press(|s: &mut App| s.confirm_delete_notes())
+        .child(label(l.t("ui.delete"), sans(13.0, 500.0), p.on_acc));
+    panel = panel.child(
+        row()
+            .w_full()
+            .gap(8.0)
+            .mt(4.0)
+            .child(el().grow(1.0))
+            .child(outline_button(p, "confirm-delete-cancel", l.t("ui.cancel"), 32.0, |s, _| s.cancel_delete_notes()))
+            .child(del_btn),
+    );
+    el().key("delete-confirm-layer")
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .paint_order(65)
+        .fill(p.scrim_settings)
+        .center()
+        .child(panel)
 }
 
 /// The note under the pointer while it is dragged to a folder.
@@ -530,6 +891,7 @@ fn search_results(v: V) -> El {
                 .radius(6.0)
                 .hover(p.hover)
                 .role("button")
+                .help(full_path(v, &r.path))
                 .on_press_tx(move |s: &mut App, tx| s.open_file(&path, first, tx))
                 .child(text(md::base(&r.path)).font(name_style).color(p.ink).truncate().shrink())
                 .child(text(md::dir(&r.path)).font(small).color(p.mute).truncate().grow(1.0).shrink().mt(shift))

@@ -45,6 +45,8 @@
       </dict>
     </dict>
   </array>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>Mark usa l'automazione di macOS per leggere e importare le tue note da Note di macOS in formato Markdown.</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
 </dict>

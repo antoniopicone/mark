@@ -448,7 +448,7 @@ mod live {
             std::env::set_var("XDG_CONFIG_HOME", dir.join("cfg"));
             std::env::set_var("XDG_DATA_HOME", dir.join("data"));
         }
-        let mut rt = rune::Runtime::new(crate::app::init_sample(), crate::ui::view, (1100.0, 800.0), rune::Env { system_dark: false, scale: 1.0 });
+        let mut rt = rune::Runtime::new(crate::app::init_test(), crate::ui::view, (1100.0, 800.0), rune::Env { system_dark: false, scale: 1.0 });
         rt.poll = Some(|s: &mut crate::app::App, t, tx| s.poll(t, tx));
         rt.update(move |s, _| {
             s.settings_open = true;
