@@ -218,7 +218,8 @@ pub struct Persist {
     #[serde(default = "yes")]
     pub right_open: bool,
     pub settings: Settings,
-    /// Set once the sample folder exists, so deleting it does not bring it back.
+    /// Legacy: set once the first run seeded a folder. Kept for state migration.
+    #[serde(default)]
     pub seeded: bool,
     /// The first-run setup is done: a notes folder, and a backup or none.
     pub onboarded: bool,

@@ -95,18 +95,7 @@ fn folder_step(v: V) -> El {
                 s.creating = Some(e);
                 tx.focus("new-vault", false);
             }))
-            .child(card(v, "setup-open", l.t("ui.open_a_folder"), l.t("ui.use_any_folder_of_md_files_you_already_have"), |s, tx| s.open_folder_dialog(tx)))
-            .child(
-                row()
-                    .key("setup-sample")
-                    .pt(10.0)
-                    .gap(6.0)
-                    .center_y()
-                    .hover_group()
-                    .role("button")
-                    .on_press_tx(|s: &mut App, tx| s.reset_sample(tx))
-                    .child(label(l.t("setup.try_the_sample"), sans(12.5, 400.0), p.mute).group_color(p.acc)),
-            );
+            .child(card(v, "setup-open", l.t("ui.open_a_folder"), l.t("ui.use_any_folder_of_md_files_you_already_have"), |s, tx| s.open_folder_dialog(tx)));
     };
     // Where the new folder goes: the documents folder, iCloud Drive when it is here, or any.
     let docs = crate::store::documents_dir();

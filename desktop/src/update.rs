@@ -44,6 +44,7 @@ pub struct UpdateState {
 }
 
 impl UpdateState {
+    #[allow(dead_code)]
     pub fn checking(&self) -> bool {
         self.check.is_some()
     }
@@ -264,6 +265,7 @@ pub fn clean_up() {
 
 impl App {
     /// Starts a check now, from "Check now" in Settings.
+    #[allow(dead_code)]
     pub fn check_updates_now(&mut self) {
         if self.update.check.is_some() {
             return;

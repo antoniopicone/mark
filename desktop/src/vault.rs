@@ -317,22 +317,6 @@ pub fn stays_inside(root: &Path, rel: &str) -> bool {
     }
 }
 
-/// Writes the sample notes into `root`, replacing files with the same names.
-pub fn write_sample(root: &Path) -> std::io::Result<()> {
-    for f in crate::sample::FOLDERS {
-        std::fs::create_dir_all(root.join(f))?;
-    }
-    // Files keep the order they were made in (some lists follow it). File times tick in
-    // steps of a few milliseconds, so leave a gap between the notes.
-    for (rel, text) in crate::sample::files() {
-        let p = root.join(rel);
-        let _ = std::fs::remove_file(&p);
-        std::fs::write(&p, text)?;
-        std::thread::sleep(std::time::Duration::from_millis(6));
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

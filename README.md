@@ -46,9 +46,8 @@ Download the build for your system from the [latest release](https://github.com/
 
 | System | File |
 | --- | --- |
-| Linux, x86-64 | `mark-<version>-linux-x86_64.tar.gz`. Unpack it and run `./install.sh`. |
+| Linux, ARM64 | `mark-<version>-linux-aarch64.tar.gz`. Unpack it and run `./install.sh`. |
 | macOS, Apple silicon | `mark-<version>-macos-arm64.zip`. The app is not notarized, so right-click it and choose **Open** the first time. |
-| Windows, x86-64 | `mark-<version>-windows-x86_64.zip`. The app is not signed, so SmartScreen can warn you. |
 
 Mark is pre-release. To build it yourself, follow the steps below.
 
@@ -102,7 +101,7 @@ Each notes folder syncs to its own backup folder, `Mark/<folder name>/` unless y
 ## Not in this version
 
 - With "Ask before changes" on, MCP tools that write return an error, because there is no approval prompt yet.
-- The macOS and Windows builds come from CI and are not notarized/signed yet.
+- There is no Windows release build yet. The macOS build is not notarized.
 
 ## In this repository
 

@@ -108,7 +108,7 @@ On macOS, a trackpad scroll bounces at the top and bottom, and at the sides of w
 - On Wayland, a touchpad swipe scrolls a note as far as Chromium scrolls a web page. Rune's winit applies the touchpad value 1:1, so `vendor/winit` scales it by 5.3.
 - On macOS the shortcuts use `⌘` in place of `Ctrl`.
 
-On first launch Mark asks where to keep the notes: a new folder in Documents, iCloud Drive or anywhere else, or a folder you have. Then it asks where the backup goes, or no backup. The setup also offers the sample folder, Field Notes, which goes to `~/Documents/Field Notes`, or to Mark's data folder when that folder exists. Settings and open tabs live in `state.json` in Mark's config folder, `~/.config/mark/` on Linux, never in a notes folder.
+On first launch Mark asks where to keep the notes: a new folder in Documents, iCloud Drive or anywhere else, or a folder you have. Then it asks where the backup goes, or no backup. Settings and open tabs live in `state.json` in Mark's config folder, `~/.config/mark/` on Linux, never in a notes folder.
 
 ### Updates
 

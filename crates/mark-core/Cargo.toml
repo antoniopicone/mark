@@ -1,0 +1,43 @@
+[package]
+name = "mark-core"
+version = "0.6.0"
+edition = "2024"
+license = "MIT"
+description = "Shared core for Mark (macOS, iOS, iPadOS): Post-Quantum Protected Notes (ML-KEM-1024 + X25519 + Argon2id + AES-256-GCM) and Markdown utilities."
+
+[lib]
+name = "mark_core"
+crate-type = ["rlib", "staticlib", "cdylib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi_bindgen.rs"
+required-features = ["cli"]
+
+[features]
+default = []
+uniffi = ["dep:uniffi"]
+cli = ["uniffi", "uniffi/cli"]
+
+[dependencies]
+# Post-quantum hybrid KEM: NIST FIPS 203 ML-KEM-1024 + X25519 + HKDF-SHA3-512
+ml-kem = { version = "0.2", features = ["zeroize", "deterministic"] }
+x25519-dalek = { version = "2", features = ["static_secrets", "zeroize"] }
+sha3 = "0.10"
+hkdf = "0.12"
+# Memory-hard KDF for passphrase slot
+argon2 = "0.5"
+# Authenticated encryption (256-bit key = 128-bit post-quantum security)
+aes-gcm = "0.10"
+# Legacy v1 locked-note compatibility (%MARK-LOCKED-NOTE v1)
+sha2 = "0.10"
+hmac = "0.12"
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
+# Encoding, randomness, memory wiping, serialization
+base64 = "0.22"
+rand_core = { version = "0.6", features = ["getrandom"] }
+zeroize = { version = "1.8", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Optional UniFFI bindings for iOS / iPadOS SwiftUI app
+uniffi = { version = "0.28", optional = true }

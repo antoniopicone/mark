@@ -875,7 +875,7 @@ pub fn search(files: &BTreeMap<String, String>, q: &str) -> Vec<SearchResult> {
     }
     for (p, t) in files {
         // A locked note's text is sealed, so search has nothing to find in it.
-        if t.starts_with(crate::lock::MAGIC) {
+        if crate::lock::is_locked(t) {
             continue;
         }
         let mut hits = Vec::new();

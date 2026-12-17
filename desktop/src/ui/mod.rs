@@ -1,11 +1,13 @@
 //! The window's view.
 
+mod cleanup;
 mod editor;
 mod lock;
 mod outline;
 mod palette;
 mod preview;
 mod settings;
+mod settings_import;
 mod settings_mcp;
 pub mod settings_sync;
 mod setup;
@@ -121,6 +123,15 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     }
     if s.lock_dialog.is_some() {
         root = root.child(lock::dialog(v));
+    }
+    if s.unprotect_dialog.is_some() {
+        root = root.child(lock::unprotect_dialog(v));
+    }
+    if s.cleanup_modal.is_some() {
+        root = root.child(cleanup::dialog(v));
+    }
+    if s.confirm_delete.is_some() {
+        root = root.child(sidebar::delete_confirm_dialog(v));
     }
     if s.dragging.as_ref().is_some_and(|d| d.active) {
         root = root.child(sidebar::drag_ghost(v));

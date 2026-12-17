@@ -102,9 +102,6 @@ fn doc_scroll(v: V) -> El {
         if s.settings().width == "readable" {
             column = column.max_w(size * 0.6 * ch + 2.0 * pad_x);
         }
-        if !focus {
-            column = column.child(crumb(v));
-        }
         let locked = s.active.as_deref().is_some_and(|a| s.note_locked(a));
         column = column.child(if locked {
             super::lock::panel(v)
@@ -257,65 +254,6 @@ fn toolbar(v: V) -> El {
         None => bar,
     };
     bar.child(sep("sep-4")).child(pin_button(v)).child(lock_button(v))
-}
-
-fn crumb(v: V) -> El {
-    let p = v.p;
-    let s = v.s;
-    let active = s.active.clone().unwrap_or_default();
-    let dir = md::dir(&active).to_string();
-    let style = mono(12.0, 400.0);
-    let mut r = row().key("crumb").h(24.0).mb(30.0).gap(6.0).center_y();
-    if !dir.is_empty() {
-        r = r.child(label(dir, style, p.mute)).child(label("/", style, p.mark));
-    }
-    match &s.renaming {
-        None => r.child(
-            row()
-                .key("crumb-file")
-                .px(5.0)
-                .py(2.0)
-                .mx(-5.0)
-                .radius(5.0)
-                .hover(p.hover)
-                .role("button")
-                .label(v.lang().t("ui.rename_note"))
-                .help(v.lang().t("ui.rename_note"))
-                .cursor(rune::Cursor::Text)
-                .on_press_tx(|s: &mut App, tx| s.start_rename(tx))
-                .child(label(md::base(&active), style, p.ink2))
-                .child(label(".md", style, p.mark)),
-        ),
-        Some(edit) => {
-            let w = (edit.text.chars().count() as f32 + 1.0).max(8.0) * 12.0 * 0.6 + 10.0;
-            r.child(
-                row()
-                    .key("rename-row")
-                    .center_y()
-                    .child(
-                        el().key("rename-box").w(w).px(5.0).py(2.0).mx(-5.0).radius(5.0).fill(p.soft).child(
-                            text_input(edit, style)
-                                .key("rename")
-                                .single_line()
-                                .w_full()
-                                .color(p.ink)
-                                .caret(p.ink, p.sel)
-                                .on_edit(|s: &mut App| s.renaming.get_or_insert_with(|| TextEdit::new("")))
-                                .on_submit(|s: &mut App, tx| s.commit_rename(tx))
-                                .on_input_key(|s: &mut App, ev: &KeyEvent, tx: &mut Tx| {
-                                    if ev.key == Key::Escape {
-                                        s.cancel_rename(tx);
-                                        return true;
-                                    }
-                                    false
-                                })
-                                .on_window_focus(|_s: &mut App, _f, _tx| {}),
-                        ),
-                    )
-                    .child(label(".md", style, p.mark).ml(5.0)),
-            )
-        }
-    }
 }
 
 fn source(v: V) -> El {
@@ -896,7 +834,7 @@ mod tests {
             std::env::set_var("XDG_CONFIG_HOME", dir.join("cfg"));
             std::env::set_var("XDG_DATA_HOME", dir.join("data"));
         }
-        let mut rt = Runtime::new(crate::app::init_sample(), crate::ui::view, (1280.0, 800.0), Env { system_dark: false, scale: 1.0 });
+        let mut rt = Runtime::new(crate::app::init_test(), crate::ui::view, (1280.0, 800.0), Env { system_dark: false, scale: 1.0 });
         rt.frame(1.0 / 60.0);
         rt.update(|s, tx| {
             s.mode = crate::app::Mode::Source;
@@ -934,7 +872,7 @@ mod tests {
             std::env::set_var("XDG_CONFIG_HOME", dir.join("cfg"));
             std::env::set_var("XDG_DATA_HOME", dir.join("data"));
         }
-        let mut rt = Runtime::new(crate::app::init_sample(), crate::ui::view, (1280.0, 800.0), Env { system_dark: false, scale: 1.0 });
+        let mut rt = Runtime::new(crate::app::init_test(), crate::ui::view, (1280.0, 800.0), Env { system_dark: false, scale: 1.0 });
         rt.update(|s, tx| {
             s.mode = crate::app::Mode::Source;
             let a = s.active.clone().unwrap();
@@ -971,7 +909,7 @@ mod tests {
             std::env::set_var("XDG_CONFIG_HOME", dir.join("cfg"));
             std::env::set_var("XDG_DATA_HOME", dir.join("data"));
         }
-        let mut rt = Runtime::new(crate::app::init_sample(), crate::ui::view, (1280.0, 800.0), Env { system_dark: false, scale: 1.0 });
+        let mut rt = Runtime::new(crate::app::init_test(), crate::ui::view, (1280.0, 800.0), Env { system_dark: false, scale: 1.0 });
         rt.update(|s, tx| {
             s.mode = crate::app::Mode::Source;
             let a = s.active.clone().unwrap();
