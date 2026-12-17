@@ -1,15 +1,24 @@
 //! Settings: Import notes (currently Apple Notes on macOS).
 
-use rune::{El, TextEdit, col, row, text, text_input};
+use rune::{El, col};
 
 use super::V;
-use super::settings::{block, desc_text, row_};
-use super::widgets::{label, primary_button, switch};
+#[cfg(target_os = "macos")]
 use crate::app::App;
+
+#[cfg(target_os = "macos")]
+use rune::{TextEdit, row, text, text_input};
+#[cfg(target_os = "macos")]
+use super::settings::{block, desc_text, row_};
+#[cfg(target_os = "macos")]
+use super::widgets::{label, primary_button, switch};
+#[cfg(target_os = "macos")]
 use crate::import_notes::{IMPORT_FOLDER, ImportStatus};
+#[cfg(target_os = "macos")]
 use crate::theme::{self, mono, sans};
 
 /// Password input for optionally sealing imported password-protected Apple Notes in Mark.
+#[cfg(target_os = "macos")]
 fn password_field(v: V) -> El {
     let p = v.p;
     let l = v.lang();
@@ -42,21 +51,20 @@ fn password_field(v: V) -> El {
 }
 
 pub fn import(v: V) -> El {
-    let p = v.p;
-    let s = v.s;
-    let l = v.lang();
-    let busy = s.import.busy();
-
-    let desc = l.t("import.apple_notes_desc").replace("{folder}", IMPORT_FOLDER);
-    let mut c = col().key("import-set").w_full();
-
     #[cfg(not(target_os = "macos"))]
     {
-        return c.child(block(v, "apple-notes", l.t("import.apple_notes_title"), Some(l.t("import.macos_only"))));
+        let c = col().key("import-set").w_full();
+        return c.child(super::settings::block(v, "apple-notes", v.lang().t("import.apple_notes_title"), Some(v.lang().t("import.macos_only"))));
     }
 
     #[cfg(target_os = "macos")]
     {
+        let p = v.p;
+        let s = v.s;
+        let l = v.lang();
+        let busy = s.import.busy();
+        let desc = l.t("import.apple_notes_desc").replace("{folder}", IMPORT_FOLDER);
+        let mut c = col().key("import-set").w_full();
         let include_locked = s.import.include_locked;
         let folder_as_tag = s.import.folder_as_tag;
 

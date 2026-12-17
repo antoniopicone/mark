@@ -724,7 +724,15 @@ mod setup_and_sidebar_tests {
         rt.update(move |s, tx| s.open_vault(notes, tx));
         frames(&mut rt);
         assert!(rt.find("search").is_some(), "the search field is on top");
-        assert!(rt.find("vault-button").is_none() && rt.find("foot-settings").is_none() && rt.find("foot-new").is_none());
+        assert!(rt.find("vault-button").is_none() && rt.find("foot-settings").is_some() && rt.find("foot-new").is_none());
+        let (x, y) = rt.find("foot-settings").expect("settings button is in the sidebar footer");
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        frames(&mut rt);
+        assert!(rt.state.settings_open, "the sidebar settings button opens settings");
+        rt.update(|s, _| s.settings_open = false);
+        frames(&mut rt);
         let file = |rt: &Runtime<App>, p: &str| rt.find(&crate::folders::row_key("file", p)).is_some();
         let tap = |rt: &mut Runtime<App>, key: &str| {
             let (x, y) = rt.find(key).unwrap_or_else(|| panic!("{key}"));

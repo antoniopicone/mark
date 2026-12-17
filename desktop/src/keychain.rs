@@ -39,6 +39,7 @@ pub fn load_or_create_identity() -> Option<VaultIdentity> {
 }
 
 /// Loads the Vault PQ Identity from macOS Keychain without creating one.
+#[cfg(target_os = "macos")]
 pub fn load_identity() -> Option<VaultIdentity> {
     if cfg!(test) {
         return None;

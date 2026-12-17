@@ -5,20 +5,31 @@
 //! imported password-protected notes with Mark's lock format, and saves one `.md` file per note
 //! inside the `"Importate da Note di macOS"` subfolder of the open vault.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+#[cfg(any(target_os = "macos", test))]
+use std::collections::BTreeSet;
+#[cfg(any(target_os = "macos", test))]
+use std::path::Path;
+#[cfg(target_os = "macos")]
+use std::path::PathBuf;
 
+#[cfg(any(target_os = "macos", test))]
 use serde::Deserialize;
 
+#[cfg(target_os = "macos")]
 use crate::app::App;
+#[cfg(any(target_os = "macos", test))]
 use crate::i18n::Lang;
+#[cfg(target_os = "macos")]
 use crate::sync::app::Job;
+#[cfg(any(target_os = "macos", test))]
 use crate::{html2md, lock, md};
 
 /// Subfolder inside the vault where imported macOS Notes are stored.
+#[cfg(any(target_os = "macos", test))]
 pub const IMPORT_FOLDER: &str = "Importate da Note di macOS";
 
 /// State kept on `App` for the Settings -> Import notes tab.
+#[cfg(target_os = "macos")]
 pub struct ImportState {
     pub include_locked: bool,
     pub folder_as_tag: bool,
@@ -26,6 +37,7 @@ pub struct ImportState {
     job: Option<Job<ImportOutcome>>,
 }
 
+#[cfg(target_os = "macos")]
 impl Default for ImportState {
     fn default() -> Self {
         Self {
@@ -37,13 +49,18 @@ impl Default for ImportState {
     }
 }
 
+#[cfg(target_os = "macos")]
 impl ImportState {
     pub fn busy(&self) -> bool {
-        self.job.is_some()
+        #[cfg(target_os = "macos")]
+        { self.job.is_some() }
+        #[cfg(not(target_os = "macos"))]
+        { false }
     }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[cfg(target_os = "macos")]
 pub enum ImportStatus {
     #[default]
     Idle,
@@ -54,6 +71,7 @@ pub enum ImportStatus {
 
 /// One note retrieved from Apple Notes.
 #[derive(Clone, Debug, Default, Deserialize)]
+#[cfg(any(target_os = "macos", test))]
 pub struct AppleNote {
     #[serde(default)]
     pub name: String,
@@ -69,6 +87,7 @@ pub struct AppleNote {
 
 /// Options selected by the user before starting the import.
 #[derive(Clone, Debug)]
+#[cfg(any(target_os = "macos", test))]
 pub struct ImportOptions {
     pub include_locked: bool,
     pub folder_as_tag: bool,
@@ -78,6 +97,7 @@ pub struct ImportOptions {
 
 /// Result returned by the background import thread.
 #[derive(Clone, Debug, Default)]
+#[cfg(any(target_os = "macos", test))]
 pub struct ImportOutcome {
     /// Vault-relative paths and their saved file contents (plain or sealed).
     pub written: Vec<(String, String)>,
@@ -89,6 +109,7 @@ pub struct ImportOutcome {
 }
 
 /// Normalizes a hashtag candidate into a Mark-compatible ASCII tag token (without leading `#`).
+#[cfg(any(target_os = "macos", test))]
 pub fn normalize_tag(raw: &str) -> Option<String> {
     let trimmed = raw.trim().trim_start_matches('#');
     if trimmed.is_empty() {
@@ -123,6 +144,7 @@ pub fn normalize_tag(raw: &str) -> Option<String> {
 }
 
 /// Extracts `#tag` tokens from plain or converted text, including Unicode hashtags (normalized).
+#[cfg(any(target_os = "macos", test))]
 pub fn extract_tags(text: &str) -> Vec<String> {
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
@@ -159,6 +181,7 @@ pub fn extract_tags(text: &str) -> Vec<String> {
 }
 
 /// Converts a single Apple Note to Markdown and returns `(markdown, tag_count)`.
+#[cfg(any(target_os = "macos", test))]
 pub fn note_to_markdown(note: &AppleNote, folder_as_tag: bool) -> (String, usize) {
     let mut body = if !note.body.trim().is_empty() {
         html2md::convert(&note.body)
@@ -223,11 +246,13 @@ pub fn note_to_markdown(note: &AppleNote, folder_as_tag: bool) -> (String, usize
     (body, tag_count)
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn is_default_notes_folder(name: &str) -> bool {
     let n = name.trim().to_ascii_lowercase();
     n.is_empty() || matches!(n.as_str(), "notes" | "note" | "all icloud" | "tutte su icloud")
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn collapse_blank_lines(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut blanks = 0usize;
@@ -250,6 +275,7 @@ fn collapse_blank_lines(s: &str) -> String {
 }
 
 /// Allocates a unique vault-relative `.md` path inside `IMPORT_FOLDER`.
+#[cfg(any(target_os = "macos", test))]
 fn unique_rel_path(title: &str, existing: &mut BTreeSet<String>, lang: Lang) -> String {
     let fallback = match lang {
         Lang::It => "Nota senza titolo",
@@ -272,6 +298,7 @@ fn unique_rel_path(title: &str, existing: &mut BTreeSet<String>, lang: Lang) -> 
 }
 
 /// Processes fetched Apple Notes and writes them to `<root>/Importate da Note di macOS/`.
+#[cfg(any(target_os = "macos", test))]
 pub fn save_notes(root: &Path, notes: Vec<AppleNote>, mut existing: BTreeSet<String>, opts: &ImportOptions) -> Result<ImportOutcome, String> {
     let target_dir = root.join(IMPORT_FOLDER);
     std::fs::create_dir_all(&target_dir).map_err(|e| format!("Cannot create folder {IMPORT_FOLDER}: {e}"))?;
@@ -389,6 +416,7 @@ function run() {
 "#;
 
 #[derive(Deserialize)]
+#[cfg(target_os = "macos")]
 struct JxaResponse {
     #[serde(default)]
     notes: Vec<AppleNote>,
@@ -434,14 +462,7 @@ fn fetch_apple_notes(lang: Lang) -> Result<Vec<AppleNote>, String> {
     Ok(parsed.notes)
 }
 
-#[cfg(not(target_os = "macos"))]
-fn fetch_apple_notes(lang: Lang) -> Result<Vec<AppleNote>, String> {
-    Err(match lang {
-        Lang::It => "L'importazione da Note di macOS è disponibile solo su macOS.".into(),
-        Lang::En => "Importing from Apple Notes is only available on macOS.".into(),
-    })
-}
-
+#[cfg(target_os = "macos")]
 fn format_summary(o: &ImportOutcome, sealed_in_mark: bool, lang: Lang) -> String {
     let mut parts = Vec::new();
     match lang {
@@ -500,6 +521,7 @@ fn format_summary(o: &ImportOutcome, sealed_in_mark: bool, lang: Lang) -> String
     }
 }
 
+#[cfg(target_os = "macos")]
 impl App {
     /// Starts importing all notes from Apple Notes on a background thread.
     pub fn start_apple_notes_import(&mut self) {
@@ -576,18 +598,6 @@ impl App {
         }
         true
     }
-}
-
-/// Helper used by unit tests to read tags across a set of imported files.
-#[allow(dead_code)]
-fn collect_all_tags(written: &[(String, String)]) -> BTreeMap<String, usize> {
-    let mut map = BTreeMap::new();
-    for (_, text) in written {
-        for tag in md::note_tags(text) {
-            *map.entry(tag).or_default() += 1;
-        }
-    }
-    map
 }
 
 #[cfg(test)]

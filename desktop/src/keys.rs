@@ -25,10 +25,6 @@ pub fn k(keys: &[&str]) -> String {
     if mac { parts.concat() } else { parts.join("+") }
 }
 
-pub fn mod_click() -> String {
-    mod_click_lang(crate::i18n::Lang::En)
-}
-
 pub fn mod_click_lang(lang: crate::i18n::Lang) -> String {
     let key = if is_mac() { "⌘" } else { "Ctrl" };
     match lang {

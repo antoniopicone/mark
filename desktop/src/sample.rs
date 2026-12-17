@@ -1,13 +1,13 @@
 //! The "Field Notes" sample folder. Mark writes it on first launch and on "Restore".
 
-use crate::keys::{k, mod_click};
+use crate::keys::{k, mod_click_lang};
 
 pub const NAME: &str = "Field Notes";
 pub const FOLDERS: [&str; 4] = ["Docs", "Drafts", "Journal", "Projects"];
 pub const TABS: [&str; 3] = ["Drafts/On slow software.md", "Journal/2026-11-12.md", "Welcome.md"];
 
 pub fn files() -> Vec<(&'static str, String)> {
-    let mc = mod_click();
+    let mc = mod_click_lang(crate::i18n::Lang::En);
     vec![
         (
             "Welcome.md",

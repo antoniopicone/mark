@@ -184,6 +184,7 @@ pub struct App {
     /// Background Touch ID / Keychain post-quantum unprotect job.
     pub(crate) bio_unprotect: Option<crate::sync::app::Job<Vec<(String, String)>>>,
     /// Import notes state (Apple Notes importer).
+    #[cfg(target_os = "macos")]
     pub import: crate::import_notes::ImportState,
     /// Notes multi-selected in the sidebar (via Cmd+Click, Shift+Click, or Cleanup).
     pub selected_notes: BTreeSet<String>,
@@ -278,6 +279,7 @@ pub fn init() -> App {
         unlock_error: None,
         bio_unlock: None,
         bio_unprotect: None,
+        #[cfg(target_os = "macos")]
         import: Default::default(),
         selected_notes: BTreeSet::new(),
         selection_anchor: None,
@@ -517,7 +519,10 @@ impl App {
         changed |= self.check_link_click(tx);
         changed |= self.poll_sync(t, tx);
         changed |= self.poll_update(t, tx);
-        changed |= self.poll_import();
+        #[cfg(target_os = "macos")]
+        {
+            changed |= self.poll_import();
+        }
         changed |= self.poll_bio_unlock(tx);
         changed |= self.poll_bio_unprotect(tx);
         changed |= self.images.poll();

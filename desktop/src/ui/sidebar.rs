@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use rune::{Color, El, ScrollSpec, Span, col, el, icon, rich, row, text, text_input};
 
 use super::V;
-use super::widgets::{BROOM, CHECK, CHEVRON_RIGHT, CLOSE, FOLDER, FOLDER_OPEN, FOLDER_PLUS, LOCK, PIN, PLUS, SEARCH, label, outline_button};
+use super::widgets::{BROOM, CHECK, CHEVRON_RIGHT, CLOSE, FOLDER, FOLDER_OPEN, FOLDER_PLUS, GEAR, LOCK, PIN, PLUS, SEARCH, label, outline_button};
 use crate::folders::{MenuOn, row_key};
 use crate::app::{App, Sel};
 use crate::keys::k;
@@ -64,7 +64,27 @@ pub fn sidebar(v: V) -> El {
     if !searching && !s.selected_existing().is_empty() {
         bar = bar.child(selection_bar(v));
     }
-    bar.child(list)
+    let settings_lbl = l.t("sidebar.settings");
+    let footer = row()
+        .key("sidebar-footer")
+        .w_full()
+        .px(12.0)
+        .pb(10.0)
+        .child(
+            row()
+                .key("foot-settings")
+                .size(28.0, 28.0)
+                .center()
+                .radius(6.0)
+                .hover(p.hover)
+                .hover_group()
+                .role("button")
+                .label(settings_lbl)
+                .help(settings_lbl)
+                .on_press(|s: &mut App| s.open_settings())
+                .child(icon(&GEAR, 15.0).color(p.mute).group_color(p.ink)),
+        );
+    bar.child(list).child(footer)
 }
 
 /// Compact action bar shown at the top of the file list while multiple notes are selected.
