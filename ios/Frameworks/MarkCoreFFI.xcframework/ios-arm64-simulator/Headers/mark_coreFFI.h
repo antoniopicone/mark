@@ -279,7 +279,7 @@ RustBuffer uniffi_mark_core_fn_func_extract_wiki_links(RustBuffer content, RustC
 #ifndef UNIFFI_FFIDEF_UNIFFI_MARK_CORE_FN_FUNC_GENERATE_VAULT_IDENTITY
 #define UNIFFI_FFIDEF_UNIFFI_MARK_CORE_FN_FUNC_GENERATE_VAULT_IDENTITY
 RustBuffer uniffi_mark_core_fn_func_generate_vault_identity(RustCallStatus *_Nonnull out_status
-    
+
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MARK_CORE_FN_FUNC_IDENTITY_FROM_RECOVERY_KEY
@@ -615,103 +615,102 @@ void ffi_mark_core_rust_future_complete_void(uint64_t handle, RustCallStatus *_N
 #ifndef UNIFFI_FFIDEF_UNIFFI_MARK_CORE_CHECKSUM_FUNC_AGGREGATE_VAULT_TAGS
 #define UNIFFI_FFIDEF_UNIFFI_MARK_CORE_CHECKSUM_FUNC_AGGREGATE_VAULT_TAGS
 uint16_t uniffi_mark_core_checksum_func_aggregate_vault_tags(void
-    
+
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MARK_CORE_CHECKSUM_FUNC_COUNT_NOTE_WORDS
 #define UNIFFI_FFIDEF_UNIFFI_MARK_CORE_CHECKSUM_FUNC_COUNT_NOTE_WORDS
 uint16_t uniffi_mark_core_checksum_func_count_note_words(void
-    
+
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MARK_CORE_CHECKSUM_FUNC_EXTRACT_NOTE_HEADINGS
 #define UNIFFI_FFIDEF_UNIFFI_MARK_CORE_CHECKSUM_FUNC_EXTRACT_NOTE_HEADINGS
 uint16_t uniffi_mark_core_checksum_func_extract_note_headings(void
-    
+
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MARK_CORE_CHECKSUM_FUNC_EXTRACT_NOTE_TAGS
 #define UNIFFI_FFIDEF_UNIFFI_MARK_CORE_CHECKSUM_FUNC_EXTRACT_NOTE_TAGS
 uint16_t uniffi_mark_core_checksum_func_extract_note_tags(void
-    
+
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MARK_CORE_CHECKSUM_FUNC_EXTRACT_WIKI_LINKS
 #define UNIFFI_FFIDEF_UNIFFI_MARK_CORE_CHECKSUM_FUNC_EXTRACT_WIKI_LINKS
 uint16_t uniffi_mark_core_checksum_func_extract_wiki_links(void
-    
+
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MARK_CORE_CHECKSUM_FUNC_GENERATE_VAULT_IDENTITY
 #define UNIFFI_FFIDEF_UNIFFI_MARK_CORE_CHECKSUM_FUNC_GENERATE_VAULT_IDENTITY
 uint16_t uniffi_mark_core_checksum_func_generate_vault_identity(void
-    
+
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MARK_CORE_CHECKSUM_FUNC_IDENTITY_FROM_RECOVERY_KEY
 #define UNIFFI_FFIDEF_UNIFFI_MARK_CORE_CHECKSUM_FUNC_IDENTITY_FROM_RECOVERY_KEY
 uint16_t uniffi_mark_core_checksum_func_identity_from_recovery_key(void
-    
+
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MARK_CORE_CHECKSUM_FUNC_IDENTITY_FROM_SEED
 #define UNIFFI_FFIDEF_UNIFFI_MARK_CORE_CHECKSUM_FUNC_IDENTITY_FROM_SEED
 uint16_t uniffi_mark_core_checksum_func_identity_from_seed(void
-    
+
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MARK_CORE_CHECKSUM_FUNC_INSPECT_LOCKED_NOTE
 #define UNIFFI_FFIDEF_UNIFFI_MARK_CORE_CHECKSUM_FUNC_INSPECT_LOCKED_NOTE
 uint16_t uniffi_mark_core_checksum_func_inspect_locked_note(void
-    
+
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MARK_CORE_CHECKSUM_FUNC_IS_NOTE_LOCKED
 #define UNIFFI_FFIDEF_UNIFFI_MARK_CORE_CHECKSUM_FUNC_IS_NOTE_LOCKED
 uint16_t uniffi_mark_core_checksum_func_is_note_locked(void
-    
+
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MARK_CORE_CHECKSUM_FUNC_OPEN_NOTE_WITH_IDENTITY
 #define UNIFFI_FFIDEF_UNIFFI_MARK_CORE_CHECKSUM_FUNC_OPEN_NOTE_WITH_IDENTITY
 uint16_t uniffi_mark_core_checksum_func_open_note_with_identity(void
-    
+
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MARK_CORE_CHECKSUM_FUNC_OPEN_NOTE_WITH_PASSWORD
 #define UNIFFI_FFIDEF_UNIFFI_MARK_CORE_CHECKSUM_FUNC_OPEN_NOTE_WITH_PASSWORD
 uint16_t uniffi_mark_core_checksum_func_open_note_with_password(void
-    
+
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MARK_CORE_CHECKSUM_FUNC_SANITIZE_NOTE_NAME
 #define UNIFFI_FFIDEF_UNIFFI_MARK_CORE_CHECKSUM_FUNC_SANITIZE_NOTE_NAME
 uint16_t uniffi_mark_core_checksum_func_sanitize_note_name(void
-    
+
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MARK_CORE_CHECKSUM_FUNC_SEAL_PQ_NOTE
 #define UNIFFI_FFIDEF_UNIFFI_MARK_CORE_CHECKSUM_FUNC_SEAL_PQ_NOTE
 uint16_t uniffi_mark_core_checksum_func_seal_pq_note(void
-    
+
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MARK_CORE_CHECKSUM_FUNC_SEARCH_VAULT_NOTES
 #define UNIFFI_FFIDEF_UNIFFI_MARK_CORE_CHECKSUM_FUNC_SEARCH_VAULT_NOTES
 uint16_t uniffi_mark_core_checksum_func_search_vault_notes(void
-    
+
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MARK_CORE_CHECKSUM_FUNC_TOGGLE_MARKDOWN_TASK
 #define UNIFFI_FFIDEF_UNIFFI_MARK_CORE_CHECKSUM_FUNC_TOGGLE_MARKDOWN_TASK
 uint16_t uniffi_mark_core_checksum_func_toggle_markdown_task(void
-    
+
 );
 #endif
 #ifndef UNIFFI_FFIDEF_FFI_MARK_CORE_UNIFFI_CONTRACT_VERSION
 #define UNIFFI_FFIDEF_FFI_MARK_CORE_UNIFFI_CONTRACT_VERSION
 uint32_t ffi_mark_core_uniffi_contract_version(void
-    
+
 );
 #endif
-

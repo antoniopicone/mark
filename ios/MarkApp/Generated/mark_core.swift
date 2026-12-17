@@ -557,8 +557,8 @@ public struct FfiConverterTypeFfiHeading: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiHeading {
         return
             try FfiHeading(
-                level: FfiConverterUInt8.read(from: &buf), 
-                text: FfiConverterString.read(from: &buf), 
+                level: FfiConverterUInt8.read(from: &buf),
+                text: FfiConverterString.read(from: &buf),
                 line: FfiConverterUInt32.read(from: &buf)
         )
     }
@@ -637,9 +637,9 @@ public struct FfiConverterTypeFfiLockInfo: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiLockInfo {
         return
             try FfiLockInfo(
-                formatVersion: FfiConverterUInt8.read(from: &buf), 
-                isPostQuantum: FfiConverterBool.read(from: &buf), 
-                hasPassphraseSlot: FfiConverterBool.read(from: &buf), 
+                formatVersion: FfiConverterUInt8.read(from: &buf),
+                isPostQuantum: FfiConverterBool.read(from: &buf),
+                hasPassphraseSlot: FfiConverterBool.read(from: &buf),
                 vaultKeyId: FfiConverterOptionString.read(from: &buf)
         )
     }
@@ -707,7 +707,7 @@ public struct FfiConverterTypeFfiNoteInput: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiNoteInput {
         return
             try FfiNoteInput(
-                path: FfiConverterString.read(from: &buf), 
+                path: FfiConverterString.read(from: &buf),
                 content: FfiConverterString.read(from: &buf)
         )
     }
@@ -779,8 +779,8 @@ public struct FfiConverterTypeFfiSearchHit: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiSearchHit {
         return
             try FfiSearchHit(
-                path: FfiConverterString.read(from: &buf), 
-                line: FfiConverterUInt32.read(from: &buf), 
+                path: FfiConverterString.read(from: &buf),
+                line: FfiConverterUInt32.read(from: &buf),
                 snippet: FfiConverterString.read(from: &buf)
         )
     }
@@ -847,7 +847,7 @@ public struct FfiConverterTypeFfiTagCount: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiTagCount {
         return
             try FfiTagCount(
-                tag: FfiConverterString.read(from: &buf), 
+                tag: FfiConverterString.read(from: &buf),
                 count: FfiConverterUInt32.read(from: &buf)
         )
     }
@@ -919,8 +919,8 @@ public struct FfiConverterTypeFfiVaultIdentity: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiVaultIdentity {
         return
             try FfiVaultIdentity(
-                seedBytes: FfiConverterData.read(from: &buf), 
-                keyId: FfiConverterString.read(from: &buf), 
+                seedBytes: FfiConverterData.read(from: &buf),
+                keyId: FfiConverterString.read(from: &buf),
                 recoveryKey: FfiConverterString.read(from: &buf)
         )
     }
@@ -950,10 +950,10 @@ public func FfiConverterTypeFfiVaultIdentity_lower(_ value: FfiVaultIdentity) ->
 
 public enum MarkError {
 
-    
-    
+
+
     case Crypto(message: String)
-    
+
 }
 
 
@@ -967,13 +967,13 @@ public struct FfiConverterTypeMarkError: FfiConverterRustBuffer {
         let variant: Int32 = try readInt(&buf)
         switch variant {
 
-        
 
-        
+
+
         case 1: return .Crypto(
             message: try FfiConverterString.read(from: &buf)
         )
-        
+
 
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -982,13 +982,13 @@ public struct FfiConverterTypeMarkError: FfiConverterRustBuffer {
     public static func write(_ value: MarkError, into buf: inout [UInt8]) {
         switch value {
 
-        
 
-        
+
+
         case .Crypto(_ /* message is ignored*/):
             writeInt(&buf, Int32(1))
 
-        
+
         }
     }
 }
